@@ -49,8 +49,10 @@ const SYMPTOMS: SymptomType[] = [
 
 export function CareCompanionPanel({
   readOnlyPortal = false,
+  hideTelemetryStrip = false,
 }: {
   readOnlyPortal?: boolean;
+  hideTelemetryStrip?: boolean;
 }) {
   const {
     patients,
@@ -457,162 +459,164 @@ export function CareCompanionPanel({
         </div>
       </div>
 
-      {/* Lower Telemetry Strip: Medication Adherence & Symptom Logging */}
-      <div className="mt-2 grid grid-cols-1 gap-2 xl:grid-cols-2">
-        {/* Left: MEDICATION ADHERENCE */}
-        <div className="rounded-sm border border-cyan-500/25 bg-[#030b19]/95 p-2">
-          <div className="mb-1.5 flex items-center justify-between font-mono-hud">
-            <span className="flex items-center gap-1 text-[9.5px] font-bold text-[#00E5FF]">
-              <Pill className="h-3 w-3" />
-              MEDICATION ADHERENCE
-            </span>
-            <span className="text-[8.5px] text-slate-400">
-              {readOnlyPortal ? 'READ-ONLY SCHEDULE' : 'ONE-TAP REGIMEN LOG'}
-            </span>
+      {/* Lower Telemetry Strip: Medication Adherence & Symptom Logging (hidden when using dedicated pages) */}
+      {!hideTelemetryStrip && (
+        <div className="mt-2 grid grid-cols-1 gap-2 xl:grid-cols-2">
+          {/* Left: MEDICATION ADHERENCE */}
+          <div className="rounded-sm border border-cyan-500/25 bg-[#030b19]/95 p-2">
+            <div className="mb-1.5 flex items-center justify-between font-mono-hud">
+              <span className="flex items-center gap-1 text-[9.5px] font-bold text-[#00E5FF]">
+                <Pill className="h-3 w-3" />
+                MEDICATION ADHERENCE
+              </span>
+              <span className="text-[8.5px] text-slate-400">
+                {readOnlyPortal ? 'READ-ONLY SCHEDULE' : 'ONE-TAP REGIMEN LOG'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {patient.medications.map((med) => (
+                <div key={med.id} className="space-y-1">
+                  <div className="flex items-center justify-between font-mono-hud text-[9.5px]">
+                    <span className="font-semibold text-white">
+                      {med.shortName}:{' '}
+                      <span className="text-[#00E5FF]">
+                        {med.adherencePct.toFixed(1)}%
+                      </span>
+                    </span>
+                    {readOnlyPortal ? (
+                      <span className="rounded-sm border border-cyan-500/30 bg-[#040e20] px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">
+                        {med.status}
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        {(['Taken', 'Due', 'Missed'] as MedicationStatus[]).map(
+                          (st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => toggleMedicationStatus(med.id, st)}
+                              className={cn(
+                                'rounded-sm border px-1.5 py-0.5 text-[8px] font-bold transition',
+                                med.status === st && st === 'Taken'
+                                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                                  : med.status === st && st === 'Due'
+                                    ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                                    : med.status === st && st === 'Missed'
+                                      ? 'border-rose-400 bg-rose-500/20 text-rose-300'
+                                      : 'border-cyan-500/20 bg-[#040e20] text-slate-400'
+                              )}
+                            >
+                              {st}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#07152b]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#0072FF] to-[#00E5FF] shadow-[0_0_8px_rgba(0,229,255,0.6)] transition-all"
+                      style={{ width: `${med.adherencePct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="space-y-2">
-            {patient.medications.map((med) => (
-              <div key={med.id} className="space-y-1">
-                <div className="flex items-center justify-between font-mono-hud text-[9.5px]">
-                  <span className="font-semibold text-white">
-                    {med.shortName}:{' '}
-                    <span className="text-[#00E5FF]">
-                      {med.adherencePct.toFixed(1)}%
-                    </span>
-                  </span>
-                  {readOnlyPortal ? (
-                    <span className="rounded-sm border border-cyan-500/30 bg-[#040e20] px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">
-                      {med.status}
-                    </span>
-                  ) : (
-                    <div className="flex items-center gap-1">
-                      {(['Taken', 'Due', 'Missed'] as MedicationStatus[]).map(
-                        (st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => toggleMedicationStatus(med.id, st)}
-                            className={cn(
-                              'rounded-sm border px-1.5 py-0.5 text-[8px] font-bold transition',
-                              med.status === st && st === 'Taken'
-                                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                                : med.status === st && st === 'Due'
-                                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                                  : med.status === st && st === 'Missed'
-                                    ? 'border-rose-400 bg-rose-500/20 text-rose-300'
-                                    : 'border-cyan-500/20 bg-[#040e20] text-slate-400'
-                            )}
-                          >
-                            {st}
-                          </button>
-                        )
-                      )}
-                    </div>
+          {/* Right: SYMPTOM LOGGING */}
+          <div className="rounded-sm border border-cyan-500/25 bg-[#030b19]/95 p-2">
+            <div className="mb-1 flex items-center justify-between font-mono-hud">
+              <span className="text-[9.5px] font-bold text-[#00E5FF]">
+                {readOnlyPortal ? 'SYMPTOM TREND (READ-ONLY)' : 'SYMPTOM LOGGING'}
+              </span>
+              {!readOnlyPortal && (
+                <div className="flex items-center gap-1">
+                  {(['Mild', 'Moderate', 'Severe'] as SymptomSeverity[]).map(
+                    (sev) => (
+                      <button
+                        key={sev}
+                        type="button"
+                        onClick={() => setSymptomSeverity(sev)}
+                        className={cn(
+                          'rounded-sm border px-1.5 py-0.5 text-[8px] font-bold',
+                          symptomSeverity === sev
+                            ? sev === 'Severe'
+                              ? 'border-[#FF2A6D] bg-[#FF2A6D]/20 text-[#FF2A6D]'
+                              : sev === 'Moderate'
+                                ? 'border-[#FF9100] bg-[#FF9100]/20 text-[#FF9100]'
+                                : 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                            : 'border-cyan-500/20 text-slate-400'
+                        )}
+                      >
+                        {sev}
+                      </button>
+                    )
                   )}
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[#07152b]">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#0072FF] to-[#00E5FF] shadow-[0_0_8px_rgba(0,229,255,0.6)] transition-all"
-                    style={{ width: `${med.adherencePct}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+              )}
+            </div>
 
-        {/* Right: SYMPTOM LOGGING */}
-        <div className="rounded-sm border border-cyan-500/25 bg-[#030b19]/95 p-2">
-          <div className="mb-1 flex items-center justify-between font-mono-hud">
-            <span className="text-[9.5px] font-bold text-[#00E5FF]">
-              {readOnlyPortal ? 'SYMPTOM TREND (READ-ONLY)' : 'SYMPTOM LOGGING'}
-            </span>
+            {/* Multi-Line Sparkline Waveforms */}
+            <div className="h-[58px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={patient.symptomSparkline}
+                  margin={{ top: 2, right: 4, left: 4, bottom: 0 }}
+                >
+                  <XAxis dataKey="day" hide />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#041022',
+                      border: '1px solid rgba(0,229,255,0.45)',
+                      fontSize: '9px',
+                      fontFamily: 'monospace',
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="Headache"
+                    stroke="#00E5FF"
+                    strokeWidth={1.6}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="Seizure"
+                    stroke="#FF2A6D"
+                    strokeWidth={1.6}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="Fatigue"
+                    stroke="#FFD60A"
+                    strokeWidth={1.6}
+                    dot={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Quick One-Tap Symptom Buttons (Clinician Only) */}
             {!readOnlyPortal && (
-              <div className="flex items-center gap-1">
-                {(['Mild', 'Moderate', 'Severe'] as SymptomSeverity[]).map(
-                  (sev) => (
-                    <button
-                      key={sev}
-                      type="button"
-                      onClick={() => setSymptomSeverity(sev)}
-                      className={cn(
-                        'rounded-sm border px-1.5 py-0.5 text-[8px] font-bold',
-                        symptomSeverity === sev
-                          ? sev === 'Severe'
-                            ? 'border-[#FF2A6D] bg-[#FF2A6D]/20 text-[#FF2A6D]'
-                            : sev === 'Moderate'
-                              ? 'border-[#FF9100] bg-[#FF9100]/20 text-[#FF9100]'
-                              : 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
-                          : 'border-cyan-500/20 text-slate-400'
-                      )}
-                    >
-                      {sev}
-                    </button>
-                  )
-                )}
+              <div className="mt-1 flex flex-wrap gap-1">
+                {SYMPTOMS.map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => logSymptom(sym, symptomSeverity)}
+                    className="rounded-sm border border-cyan-500/30 bg-[#041022] px-1.5 py-0.5 font-mono-hud text-[8.5px] text-cyan-200 transition hover:border-[#00E5FF] hover:bg-[#00E5FF]/15"
+                  >
+                    [{sym}]
+                  </button>
+                ))}
               </div>
             )}
           </div>
-
-          {/* Multi-Line Sparkline Waveforms */}
-          <div className="h-[58px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={patient.symptomSparkline}
-                margin={{ top: 2, right: 4, left: 4, bottom: 0 }}
-              >
-                <XAxis dataKey="day" hide />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#041022',
-                    border: '1px solid rgba(0,229,255,0.45)',
-                    fontSize: '9px',
-                    fontFamily: 'monospace',
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="Headache"
-                  stroke="#00E5FF"
-                  strokeWidth={1.6}
-                  dot={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="Seizure"
-                  stroke="#FF2A6D"
-                  strokeWidth={1.6}
-                  dot={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="Fatigue"
-                  stroke="#FFD60A"
-                  strokeWidth={1.6}
-                  dot={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* Quick One-Tap Symptom Buttons (Clinician Only) */}
-          {!readOnlyPortal && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {SYMPTOMS.map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => logSymptom(sym, symptomSeverity)}
-                  className="rounded-sm border border-cyan-500/30 bg-[#041022] px-1.5 py-0.5 font-mono-hud text-[8.5px] text-cyan-200 transition hover:border-[#00E5FF] hover:bg-[#00E5FF]/15"
-                >
-                  [{sym}]
-                </button>
-              ))}
-            </div>
-          )}
         </div>
-      </div>
+      )}
     </HudPanel>
   );
 }

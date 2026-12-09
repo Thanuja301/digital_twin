@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { assertClinicianRole, getServerSession } from '@/lib/auth';
+import {
+  assertCanAccessPatient,
+  assertClinicianRole,
+  getServerSession,
+} from '@/lib/auth';
 import {
   MedicationUpdateSchema,
   SymptomLogSchema,
@@ -23,14 +27,26 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const session = getServerSession();
-  const forbidden = assertClinicianRole(session);
-  if (forbidden) return forbidden;
+  if (!session) {
+    return NextResponse.json(
+      { ok: false, error: 'Authentication required' },
+      { status: 401 }
+    );
+  }
 
   try {
     const json = await req.json();
+    const targetMrn =
+      session.role === 'patient' ? session.patientMrn! : String(json.mrn || '0042-LT');
+
+    const forbidden = assertCanAccessPatient(session, targetMrn);
+    if (forbidden) return forbidden;
 
     if (json.kind === 'medication') {
-      const parsed = MedicationUpdateSchema.safeParse(json);
+      const parsed = MedicationUpdateSchema.safeParse({
+        ...json,
+        mrn: targetMrn,
+      });
       if (!parsed.success) {
         return NextResponse.json(
           { ok: false, errors: parsed.error.flatten() },
@@ -38,7 +54,7 @@ export async function POST(req: Request) {
         );
       }
       const res = await updateMedicationStatus(
-        parsed.data.mrn,
+        targetMrn,
         parsed.data.medicationId,
         parsed.data.status
       );
@@ -46,7 +62,10 @@ export async function POST(req: Request) {
     }
 
     if (json.kind === 'symptom') {
-      const parsed = SymptomLogSchema.safeParse(json);
+      const parsed = SymptomLogSchema.safeParse({
+        ...json,
+        mrn: targetMrn,
+      });
       if (!parsed.success) {
         return NextResponse.json(
           { ok: false, errors: parsed.error.flatten() },
@@ -54,7 +73,7 @@ export async function POST(req: Request) {
         );
       }
       const res = await insertSymptomLog(
-        parsed.data.mrn,
+        targetMrn,
         parsed.data.type,
         parsed.data.severity,
         parsed.data.notes

@@ -8,9 +8,12 @@ import {
   ChatEngine,
   ChatMessage,
   ClinicalReportRecord,
+  ClinicianPageId,
+  DoctorAlert,
   MedicationStatus,
   MriSequence,
   PatientCohortId,
+  PatientPageId,
   PatientProfile,
   PdeParameters,
   SymptomSeverity,
@@ -24,10 +27,24 @@ interface TwinStoreState {
   userRole: UserRole;
   activeClinicianId: string;
   activeView: ActiveWorkspaceView;
+  clinicianPage: ClinicianPageId;
+  patientPage: PatientPageId;
   activePatientId: PatientCohortId;
   patients: Record<PatientCohortId, PatientProfile>;
+  doctorAlerts: DoctorAlert[];
   dbSyncStatus: 'SYNCED' | 'SYNCING' | 'LOCAL FALLBACK';
   hydrateFromBackend: (backendPatients: PatientProfile[], source: string) => void;
+  setDoctorAlerts: (alerts: DoctorAlert[]) => void;
+  setClinicianPage: (page: ClinicianPageId) => void;
+  setPatientPage: (page: PatientPageId) => void;
+  acknowledgeAlert: (alertId: string) => Promise<void>;
+  prescribeMedication: (input: {
+    name: string;
+    dosage: string;
+    schedule: string;
+    instructions?: string;
+  }) => Promise<boolean>;
+  refreshTwinState: (role: UserRole) => Promise<void>;
 
   // Left Column: MRI & Grad-CAM Controls
   mriSequence: MriSequence;
@@ -121,8 +138,11 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
   userRole: 'clinician',
   activeClinicianId: CLINICIANS[0].id,
   activeView: 'workstation',
+  clinicianPage: 'overview',
+  patientPage: 'overview',
   activePatientId: '0042-LT',
   patients: INITIAL_PATIENTS,
+  doctorAlerts: [],
   dbSyncStatus: 'SYNCED',
 
   mriSequence: 'T1ce',
@@ -156,8 +176,8 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
         role === 'patient'
           ? 'patient_portal'
           : state.activeView === 'patient_portal'
-          ? 'workstation'
-          : state.activeView,
+            ? 'workstation'
+            : state.activeView,
     })),
 
   hydrateFromBackend: (backendPatients, source) =>
@@ -213,6 +233,80 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
     })),
 
   setActiveClinicianId: (id) => set({ activeClinicianId: id }),
+
+  setClinicianPage: (page) =>
+    set({
+      clinicianPage: page,
+      activeView: page === 'verification_hub' ? 'verification_hub' : 'workstation',
+    }),
+
+  setPatientPage: (page) => set({ patientPage: page }),
+
+  setDoctorAlerts: (alerts) => set({ doctorAlerts: alerts }),
+
+  acknowledgeAlert: async (alertId) => {
+    set((state) => ({
+      doctorAlerts: state.doctorAlerts.map((a) =>
+        a.id === alertId ? { ...a, acknowledged: true } : a
+      ),
+    }));
+    try {
+      const resp = await fetch('/api/alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alertId }),
+      });
+      const data = await resp.json();
+      if (data?.ok && Array.isArray(data.alerts)) {
+        set({ doctorAlerts: data.alerts });
+      }
+    } catch {
+      // Optimistic update kept
+    }
+  },
+
+  prescribeMedication: async (input) => {
+    const mrn = get().activePatientId;
+    try {
+      const resp = await fetch('/api/prescriptions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mrn, ...input }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data?.ok && data?.patient) {
+        set((state) => ({
+          patients: {
+            ...state.patients,
+            [mrn]: data.patient,
+          },
+        }));
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+    return false;
+  },
+
+  refreshTwinState: async (role) => {
+    try {
+      const pResp = await fetch('/api/patients');
+      const pData = await pResp.json();
+      if (pData?.ok && Array.isArray(pData.patients)) {
+        get().hydrateFromBackend(pData.patients, pData.source || 'local-fallback');
+      }
+      if (role === 'clinician') {
+        const aResp = await fetch('/api/alerts');
+        const aData = await aResp.json();
+        if (aData?.ok && Array.isArray(aData.alerts)) {
+          set({ doctorAlerts: aData.alerts });
+        }
+      }
+    } catch {
+      // Non-blocking poll
+    }
+  },
 
   setActiveView: (view) =>
     set({
@@ -359,9 +453,27 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
       spark[spark.length - 1] = last;
 
       const triggerEmergency =
-        severity === 'Severe' && (type === 'Seizure' || type === 'Speech' || type === 'Motor');
+        severity === 'Severe' ||
+        type === 'Seizure' ||
+        (severity === 'Moderate' && (type === 'Speech' || type === 'Motor' || type === 'Vision'));
+
+      const newAlert: DoctorAlert | null = triggerEmergency
+        ? {
+          id: `alert-${Date.now()}`,
+          mrn,
+          patientName: patient.name,
+          symptomType: type,
+          severity,
+          notes: newEntry.notes || '',
+          timestamp: newEntry.timestamp,
+          acknowledged: false,
+        }
+        : null;
 
       return {
+        doctorAlerts: newAlert
+          ? [newAlert, ...state.doctorAlerts]
+          : state.doctorAlerts,
         patients: {
           ...state.patients,
           [state.activePatientId]: {
@@ -370,12 +482,12 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
             symptomSparkline: spark,
             rano: triggerEmergency
               ? {
-                  ...patient.rano,
-                  triageLevel: 'CRITICAL',
-                  triageLabel: 'Triage: CRITICAL / NEUROLOGICAL ALERT',
-                  emergencyAlert: true,
-                  emergencyHeadline: `RED FLAG SYMPTOM ESCALATION: Severe ${type} logged — Urgent Clinical Review Recommended`,
-                }
+                ...patient.rano,
+                triageLevel: 'CRITICAL',
+                triageLabel: 'Triage: CRITICAL / PATIENT ALERT',
+                emergencyAlert: true,
+                emergencyHeadline: `CRITICAL PATIENT SYMPTOM ALERT (${patient.name} • ${mrn}): ${severity.toUpperCase()} ${type.toUpperCase()}`,
+              }
               : patient.rano,
           },
         },
@@ -452,8 +564,8 @@ export const useTwinStore = create<TwinStoreState>((set, get) => ({
                 outcome.triageLevel === 'CRITICAL'
                   ? 'High progression / acute risk'
                   : outcome.triageLevel === 'MILD'
-                  ? 'Minimal recurrence risk'
-                  : 'Low recurrence risk',
+                    ? 'Minimal recurrence risk'
+                    : 'Low recurrence risk',
             },
             latestReport: newReport,
             reportHistory: [patient.latestReport, ...patient.reportHistory],

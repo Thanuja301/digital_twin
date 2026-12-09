@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { INITIAL_PATIENTS } from '@/data/cohortData';
+import { CLINICIANS, INITIAL_PATIENTS } from '@/data/cohortData';
 import {
   ClinicalReportRecord,
+  DoctorAccount,
+  DoctorAlert,
+  MedicationItem,
   MedicationStatus,
   PatientCohortId,
   PatientProfile,
@@ -29,9 +32,26 @@ function getReadableLocalDbPath(): string {
 
 interface LocalTwinDbShape {
   patients: Record<PatientCohortId, PatientProfile>;
+  doctors: DoctorAccount[];
+  alerts: DoctorAlert[];
   auditLog: Array<{ action: string; mrn: string; timestamp: string; details?: string }>;
   updatedAt: string;
 }
+
+const DEFAULT_DOCTORS: DoctorAccount[] = CLINICIANS.map((c) => ({
+  id: c.id,
+  name: c.name,
+  email:
+    c.id === 'dr-thorne'
+      ? 'dr.thorne@neurotwin.ai'
+      : c.id === 'dr-rostova'
+      ? 'dr.rostova@neurotwin.ai'
+      : 'dr.vance@neurotwin.ai',
+  password: process.env.CLINICIAN_DEMO_PASSWORD || 'neuro2026',
+  title: c.title,
+  specialty: c.specialty,
+  clearance: c.clearance,
+}));
 
 const globalForTwinDb = globalThis as unknown as {
   __twinDiskCache?: LocalTwinDbShape;
@@ -50,6 +70,10 @@ function readLocalDb(): LocalTwinDbShape {
     if (fs.existsSync(dbPath)) {
       const parsed = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
       if (parsed?.patients) {
+        if (!Array.isArray(parsed.alerts)) parsed.alerts = [];
+        if (!Array.isArray(parsed.doctors) || parsed.doctors.length === 0) {
+          parsed.doctors = structuredClone(DEFAULT_DOCTORS);
+        }
         globalForTwinDb.__twinDiskCache = parsed as LocalTwinDbShape;
         return globalForTwinDb.__twinDiskCache;
       }
@@ -59,6 +83,8 @@ function readLocalDb(): LocalTwinDbShape {
   }
   const initial: LocalTwinDbShape = {
     patients: structuredClone(INITIAL_PATIENTS),
+    doctors: structuredClone(DEFAULT_DOCTORS),
+    alerts: [],
     auditLog: [],
     updatedAt: new Date().toISOString(),
   };
@@ -361,10 +387,55 @@ export async function insertSymptomLog(
     id: `sym-${Date.now()}`,
     type,
     severity,
-    timestamp: new Date().toISOString(),
+    timestamp: new Date().toLocaleString([], {
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
     notes: notes || `Logged ${severity} ${type}`,
   };
   patient.symptomLogs = [entry, ...patient.symptomLogs];
+
+  // Update sparkline waveform
+  const sevVal = severity === 'Severe' ? 8 : severity === 'Moderate' ? 5 : 2;
+  const spark = [...patient.symptomSparkline];
+  if (spark.length > 0) {
+    const last = { ...spark[spark.length - 1] };
+    if (type === 'Headache') last.Headache = sevVal;
+    if (type === 'Seizure') last.Seizure = sevVal;
+    if (type === 'Fatigue') last.Fatigue = sevVal;
+    spark[spark.length - 1] = last;
+    patient.symptomSparkline = spark;
+  }
+
+  // Trigger Doctor Critical Alert when patient logs critical symptoms
+  const isCriticalSymptom =
+    severity === 'Severe' ||
+    type === 'Seizure' ||
+    (severity === 'Moderate' && (type === 'Speech' || type === 'Motor' || type === 'Vision'));
+
+  let createdAlert: DoctorAlert | null = null;
+  if (isCriticalSymptom) {
+    createdAlert = {
+      id: `alert-${Date.now()}`,
+      mrn,
+      patientName: patient.name,
+      symptomType: type,
+      severity,
+      notes: entry.notes || '',
+      timestamp: entry.timestamp,
+      acknowledged: false,
+    };
+    db.alerts = [createdAlert, ...(db.alerts || [])].slice(0, 50);
+    patient.rano = {
+      ...patient.rano,
+      triageLevel: 'CRITICAL',
+      triageLabel: 'Triage: CRITICAL / PATIENT ALERT',
+      emergencyAlert: true,
+      emergencyHeadline: `CRITICAL PATIENT SYMPTOM ALERT (${patient.name} • ${mrn}): ${severity.toUpperCase()} ${type.toUpperCase()}`,
+    };
+  }
 
   let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
     'database/local_twin_db.json';
@@ -388,7 +459,78 @@ export async function insertSymptomLog(
   }
 
   appendAudit(db, 'insert_symptom_log', mrn, `${type} (${severity})`);
-  return { persistenceMode, entry };
+  return { persistenceMode, entry, patient, alert: createdAlert };
+}
+
+export async function addPrescriptionForPatient(
+  mrn: PatientCohortId,
+  input: {
+    name: string;
+    dosage: string;
+    schedule: string;
+    instructions?: string;
+    prescribedBy: string;
+  }
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  if (!patient) throw new Error('Patient not found');
+
+  const med: MedicationItem = {
+    id: `med-${Date.now()}`,
+    name: input.name,
+    shortName: input.name.split('(')[0].trim().slice(0, 20),
+    dosage: input.dosage,
+    schedule: input.schedule,
+    instructions: input.instructions || 'Take exactly as prescribed by your attending neuro-oncologist.',
+    prescribedBy: input.prescribedBy,
+    adherencePct: 100.0,
+    status: 'Due',
+  };
+
+  patient.medications = [med, ...patient.medications];
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const { error } = await supabase.from('medications').insert({
+          patient_id: patientUuid,
+          med_name: med.name,
+          dosage: med.dosage,
+          frequency: med.schedule,
+          instructions: med.instructions,
+          prescribed_by: input.prescribedBy,
+          status: 'Due',
+          adherence_notes: 'Newly prescribed',
+          last_updated_by: 'Doctor',
+        });
+        if (!error) persistenceMode = 'supabase';
+      }
+    } catch {
+      // Local retained
+    }
+  }
+
+  appendAudit(db, 'add_prescription', mrn, `${med.name} ${med.dosage} by ${input.prescribedBy}`);
+  return { persistenceMode, medication: med, patient };
+}
+
+export function getDoctorAlerts(): DoctorAlert[] {
+  return readLocalDb().alerts || [];
+}
+
+export function acknowledgeDoctorAlert(alertId: string): DoctorAlert[] {
+  const db = readLocalDb();
+  db.alerts = (db.alerts || []).map((a) =>
+    a.id === alertId ? { ...a, acknowledged: true } : a
+  );
+  writeLocalDb(db);
+  return db.alerts;
 }
 
 export async function saveCounterfactualSimulation(
@@ -755,4 +897,109 @@ export async function attachUploadedMriScan(
 
   appendAudit(db, 'upload_mri_scan', mrn, params.uploadedScanUrl);
   return patient;
+}
+
+export function listDoctors(): DoctorAccount[] {
+  return readLocalDb().doctors || DEFAULT_DOCTORS;
+}
+
+export function createDoctorAccount(input: {
+  name: string;
+  email: string;
+  password: string;
+  title: string;
+  specialty: string;
+  clearance: string;
+}): DoctorAccount {
+  const db = readLocalDb();
+  const cleanEmail = input.email.trim().toLowerCase();
+  if (db.doctors.some((d) => d.email.toLowerCase() === cleanEmail)) {
+    throw new Error(`Doctor email ${cleanEmail} already exists.`);
+  }
+  const slug = input.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24);
+  const newDoc: DoctorAccount = {
+    id: `${slug || 'doc'}-${Date.now().toString().slice(-4)}`,
+    name: input.name.trim(),
+    email: cleanEmail,
+    password: input.password,
+    title: input.title.trim(),
+    specialty: input.specialty.trim(),
+    clearance: input.clearance.trim(),
+  };
+  db.doctors.push(newDoc);
+  appendAudit(db, 'admin_create_doctor', newDoc.id, `${newDoc.name} (${newDoc.email})`);
+  return newDoc;
+}
+
+export function updateDoctorAccount(input: {
+  id: string;
+  name?: string;
+  email?: string;
+  password?: string;
+  title?: string;
+  specialty?: string;
+  clearance?: string;
+}): DoctorAccount {
+  const db = readLocalDb();
+  const idx = db.doctors.findIndex((d) => d.id === input.id);
+  if (idx === -1) throw new Error('Doctor account not found.');
+
+  const cur = db.doctors[idx];
+  const updated: DoctorAccount = {
+    ...cur,
+    name: input.name !== undefined ? input.name.trim() : cur.name,
+    email: input.email !== undefined ? input.email.trim().toLowerCase() : cur.email,
+    password: input.password !== undefined ? input.password : cur.password,
+    title: input.title !== undefined ? input.title.trim() : cur.title,
+    specialty: input.specialty !== undefined ? input.specialty.trim() : cur.specialty,
+    clearance: input.clearance !== undefined ? input.clearance.trim() : cur.clearance,
+  };
+  db.doctors[idx] = updated;
+  appendAudit(db, 'admin_update_doctor', updated.id, `${updated.name} (${updated.email})`);
+  return updated;
+}
+
+export function updatePatientRecord(input: {
+  mrn: PatientCohortId;
+  name?: string;
+  age?: number;
+  diagnosis?: string;
+  anatomicalLobe?: string;
+  treatmentPhase?: string;
+  kps?: number;
+  nextVisit?: string;
+  accessPin?: string;
+  assignedDoctorName?: string;
+}): PatientProfile {
+  const db = readLocalDb();
+  const cur = db.patients[input.mrn];
+  if (!cur) throw new Error(`Patient MRN ${input.mrn} not found.`);
+
+  const updated: PatientProfile = {
+    ...cur,
+    name: input.name !== undefined ? input.name.trim() : cur.name,
+    age: input.age !== undefined ? input.age : cur.age,
+    diagnosis: input.diagnosis !== undefined ? input.diagnosis.toUpperCase() : cur.diagnosis,
+    shortDiagnosis: input.diagnosis !== undefined ? input.diagnosis.trim() : cur.shortDiagnosis,
+    anatomicalLobe:
+      input.anatomicalLobe !== undefined
+        ? input.anatomicalLobe.toUpperCase()
+        : cur.anatomicalLobe,
+    treatmentPhase:
+      input.treatmentPhase !== undefined ? input.treatmentPhase.trim() : cur.treatmentPhase,
+    kps: input.kps !== undefined ? input.kps : cur.kps,
+    nextVisit: input.nextVisit !== undefined ? input.nextVisit.trim() : cur.nextVisit,
+    accessPin: input.accessPin !== undefined ? input.accessPin : cur.accessPin,
+    assignedDoctorName:
+      input.assignedDoctorName !== undefined
+        ? input.assignedDoctorName.trim()
+        : cur.assignedDoctorName,
+  };
+  db.patients[input.mrn] = updated;
+  appendAudit(db, 'admin_update_patient', input.mrn, updated.name);
+  return updated;
 }

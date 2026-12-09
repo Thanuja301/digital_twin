@@ -7,7 +7,7 @@ import {
 } from '@/lib/auth';
 
 const LoginSchema = z.object({
-  role: z.enum(['clinician', 'patient']),
+  role: z.enum(['clinician', 'patient', 'admin']),
   identifier: z.string().min(1),
   secret: z.string().optional(),
   quickLogin: z.boolean().default(false),
@@ -30,9 +30,11 @@ export async function POST(req: Request) {
         {
           ok: false,
           error:
-            parsed.data.role === 'clinician'
-              ? 'Invalid clinician credentials. Use e.g. dr.thorne@neurotwin.ai / neuro2026 or 1-Click Quick Sign-In.'
-              : 'Invalid Patient MRN or Access PIN. Use MRN 0042 / 0043 / 0044 and PIN 2026.',
+            parsed.data.role === 'admin'
+              ? 'Invalid Admin credentials. Use admin@neurotwin.ai / admin2026.'
+              : parsed.data.role === 'clinician'
+              ? 'Invalid doctor email/ID or password.'
+              : 'Invalid Patient MRN or Access PIN.',
         },
         { status: 401 }
       );

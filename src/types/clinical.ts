@@ -1,4 +1,40 @@
-export type UserRole = 'clinician' | 'patient';
+export type UserRole = 'clinician' | 'patient' | 'admin';
+
+export interface DoctorAccount {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  title: string;
+  specialty: string;
+  clearance: string;
+}
+
+export type ClinicianPageId =
+  | 'overview'
+  | 'mri'
+  | 'forecasting'
+  | 'prescriptions'
+  | 'companion'
+  | 'verification_hub';
+
+export type PatientPageId =
+  | 'overview'
+  | 'brain'
+  | 'medications'
+  | 'symptoms'
+  | 'chat';
+
+export interface DoctorAlert {
+  id: string;
+  mrn: PatientCohortId;
+  patientName: string;
+  symptomType: SymptomType;
+  severity: SymptomSeverity;
+  notes: string;
+  timestamp: string;
+  acknowledged: boolean;
+}
 
 export type ActiveWorkspaceView =
   | 'workstation'
@@ -105,6 +141,8 @@ export interface MedicationItem {
   shortName: string;
   dosage: string;
   schedule: string;
+  instructions?: string;
+  prescribedBy?: string;
   adherencePct: number;
   status: MedicationStatus;
 }
@@ -144,10 +182,10 @@ export interface ClinicalReportRecord {
   id: string;
   title: string;
   templateType:
-    | 'Surveillance Brain MRI'
-    | 'Recurrent Disease Progression'
-    | 'Complete Response'
-    | 'Uploaded Clinical Verification';
+  | 'Surveillance Brain MRI'
+  | 'Recurrent Disease Progression'
+  | 'Complete Response'
+  | 'Uploaded Clinical Verification';
   author: string;
   createdAt: string;
   ranoCategory: string;
@@ -189,6 +227,8 @@ export interface PatientProfile {
   tumor3dOffset: [number, number, number];
   uploadedScanUrl?: string;
   accessPin?: string;
+  assignedDoctorId?: string;
+  assignedDoctorName?: string;
   segmentation: VolumetricSegmentation;
   molecular: MolecularProfile;
   rano: RanoAssessment;

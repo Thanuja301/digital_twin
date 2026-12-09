@@ -51,6 +51,7 @@ export function VerificationHubView() {
     applyVerifiedDocument,
     applyUploadedMriToPatient,
     setActiveView,
+    setClinicianPage,
   } = useTwinStore();
   const patient = patients[activePatientId];
 
@@ -436,10 +437,13 @@ export function VerificationHubView() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveView('workstation')}
+                  onClick={() => {
+                    setActiveView('workstation');
+                    setClinicianPage('mri');
+                  }}
                   className="w-full rounded-sm border border-[#00E5FF]/60 bg-[#00E5FF]/15 py-2 text-[11px] font-bold text-[#00E5FF] hover:bg-[#00E5FF]/25"
                 >
-                  View Uploaded MRI in Digital Twin Workstation →
+                  View Uploaded MRI in MRI & Grad-CAM Page →
                 </button>
               </div>
             ) : !result ? (
@@ -563,10 +567,13 @@ export function VerificationHubView() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveView('workstation')}
+                  onClick={() => {
+                    setActiveView('workstation');
+                    setClinicianPage('overview');
+                  }}
                   className="w-full rounded-sm border border-[#00E5FF]/60 bg-[#00E5FF]/15 py-2 text-[11px] font-bold text-[#00E5FF] hover:bg-[#00E5FF]/25"
                 >
-                  View Updated Telemetry in Digital Twin Workstation →
+                  View Updated Telemetry in Digital Twin Overview →
                 </button>
               </div>
             )}

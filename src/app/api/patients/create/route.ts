@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { assertClinicianRole, getServerSession } from '@/lib/auth';
+import { assertAdminRole, getServerSession } from '@/lib/auth';
 import { CreatePatientSchema } from '@/lib/validation/clinicalSchemas';
 import { createNewPatientRecord } from '@/services/persistenceService';
 
 export async function POST(req: Request) {
   const session = getServerSession();
-  const forbidden = assertClinicianRole(session);
+  const forbidden = assertAdminRole(session);
   if (forbidden) return forbidden;
 
   try {

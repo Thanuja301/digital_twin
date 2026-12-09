@@ -12,7 +12,7 @@ export default async function HealthcareCompanionPage() {
   let scopedPatients: PatientProfile[] = [];
   let source = 'unauthenticated';
 
-  if (session) {
+  if (session && session.role !== 'admin') {
     const res = await listPatients();
     source = res.source;
     scopedPatients =

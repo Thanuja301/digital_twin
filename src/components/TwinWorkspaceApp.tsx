@@ -1,19 +1,23 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { BellRing, CheckCircle2 } from 'lucide-react';
 import { LoginGate } from '@/components/auth/LoginGate';
 import { Brain3DViewer } from '@/components/center/Brain3DViewer';
-import { AddPatientModal } from '@/components/hud/AddPatientModal';
 import { HudFooter } from '@/components/hud/HudFooter';
 import { HudHeader } from '@/components/hud/HudHeader';
+import { HudPanel } from '@/components/hud/HudPanel';
 import { MolecularProfilePanel } from '@/components/left/MolecularProfilePanel';
 import { MriEvaluatorModal } from '@/components/left/MriEvaluatorModal';
 import { MriSegmentationPanel } from '@/components/left/MriSegmentationPanel';
 import { NeuralAttentionPanel } from '@/components/left/NeuralAttentionPanel';
+import { MedicationDosesPanel } from '@/components/meds/MedicationDosesPanel';
 import { AttendingReportModal } from '@/components/right/AttendingReportModal';
 import { BiophysicalForecastingPanel } from '@/components/right/BiophysicalForecastingPanel';
 import { CareCompanionPanel } from '@/components/right/CareCompanionPanel';
 import { RanoPspGuardPanel } from '@/components/right/RanoPspGuardPanel';
+import { SymptomTrackerPanel } from '@/components/symptoms/SymptomTrackerPanel';
+import { AdminPortalView } from '@/components/views/AdminPortalView';
 import { PatientPortalView } from '@/components/views/PatientPortalView';
 import { VerificationHubView } from '@/components/views/VerificationHubView';
 import { AuthSession } from '@/lib/auth';
@@ -34,12 +38,15 @@ export function TwinWorkspaceApp({
   const [session, setSession] = useState<AuthSession | null>(initialSession);
 
   const {
-    activeView,
-    setActiveView,
+    clinicianPage,
+    setClinicianPage,
     setUserRole,
     setActiveClinicianId,
     selectPatient,
     hydrateFromBackend,
+    doctorAlerts,
+    acknowledgeAlert,
+    refreshTwinState,
   } = useTwinStore();
 
   useEffect(() => {
@@ -53,25 +60,25 @@ export function TwinWorkspaceApp({
     if (session.role === 'patient' && session.patientMrn) {
       setUserRole('patient');
       selectPatient(session.patientMrn);
-      setActiveView('patient_portal');
     } else if (session.role === 'clinician') {
       setUserRole('clinician');
       if (session.clinicianId) setActiveClinicianId(session.clinicianId);
-      if (activeView === 'patient_portal') setActiveView('workstation');
+      setClinicianPage('overview');
+    } else if (session.role === 'admin') {
+      setUserRole('admin');
     }
-  }, [session, activeView, setUserRole, selectPatient, setActiveView, setActiveClinicianId]);
+
+    if (session.role !== 'admin') {
+      refreshTwinState(session.role);
+    }
+    const interval = setInterval(() => {
+      if (session.role !== 'admin') refreshTwinState(session.role);
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [session, setUserRole, selectPatient, setActiveClinicianId, refreshTwinState]);
 
   const handleAuthenticated = async (nextSession: AuthSession) => {
-    // Immediately fetch strictly scoped records for this authenticated user
-    try {
-      const resp = await fetch('/api/patients');
-      const data = await resp.json();
-      if (data?.ok && Array.isArray(data.patients)) {
-        hydrateFromBackend(data.patients, data.source || 'local-fallback');
-      }
-    } catch {
-      // Fallback handled
-    }
+    await refreshTwinState(nextSession.role);
     setSession(nextSession);
   };
 
@@ -86,51 +93,138 @@ export function TwinWorkspaceApp({
 
   return (
     <div className="hud-grid-bg relative flex min-h-screen flex-col">
-      {/* Subtle CRT / Cybernetic Scanlines Overlay */}
       <div className="hud-scanlines fixed inset-0 z-10" />
 
-      {/* Top HUD Header, Role/Cohort Controls, Logout & Patient Telemetry Ribbon */}
+      {/* Top Clean Header, Page Navigation & Patient Telemetry Ribbon */}
       <HudHeader session={session} onLogout={handleLogout} />
 
-      {/* Main Content Viewport — Strict RBAC: Doctors NEVER see Patient Portal; Patients ONLY see Read-Only Patient Portal */}
+      {/* Page-Style Content Viewport */}
       <main className="relative z-20 flex-1">
-        {session.role === 'clinician' && activeView === 'workstation' && (
-          <div className="mx-auto grid max-w-[1920px] grid-cols-1 gap-2.5 p-2.5 lg:grid-cols-[26%_46%_28%]">
-            <div className="flex flex-col gap-2.5">
-              <MriSegmentationPanel />
-              <NeuralAttentionPanel />
-              <MolecularProfilePanel />
-            </div>
+        {session.role === 'clinician' && (
+          <div className="mx-auto max-w-7xl p-4">
+            {/* Page 1: Overview & 3D Brain */}
+            {clinicianPage === 'overview' && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <Brain3DViewer />
+                </div>
+                <div className="space-y-4 lg:col-span-5">
+                  <MolecularProfilePanel />
+                  <RanoPspGuardPanel />
+                </div>
+              </div>
+            )}
 
-            <div className="flex flex-col">
-              <Brain3DViewer />
-            </div>
+            {/* Page 2: MRI Segmentation & Grad-CAM */}
+            {clinicianPage === 'mri' && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <MriSegmentationPanel />
+                <NeuralAttentionPanel />
+              </div>
+            )}
 
-            <div className="flex flex-col gap-2.5">
-              <RanoPspGuardPanel />
-              <BiophysicalForecastingPanel />
-              <CareCompanionPanel />
-            </div>
+            {/* Page 3: Biophysical Forecasting & RANO */}
+            {clinicianPage === 'forecasting' && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <RanoPspGuardPanel />
+                </div>
+                <div className="lg:col-span-7">
+                  <BiophysicalForecastingPanel />
+                </div>
+              </div>
+            )}
+
+            {/* Page 4: Prescriptions, Critical Patient Alerts & Symptom Monitoring */}
+            {clinicianPage === 'prescriptions' && (
+              <div className="space-y-4">
+                <HudPanel
+                  title="DOCTOR CRITICAL SYMPTOM ALERTS INBOX"
+                  accent={doctorAlerts.some((a) => !a.acknowledged) ? 'red' : 'cyan'}
+                >
+                  {doctorAlerts.length === 0 ? (
+                    <p className="font-mono-hud text-xs text-slate-400">
+                      No critical patient symptom alerts at this time.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 font-mono-hud text-xs">
+                      {doctorAlerts.map((al) => (
+                        <div
+                          key={al.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-sm border p-2.5 ${al.acknowledged
+                            ? 'border-cyan-500/20 bg-[#030b19] text-slate-400'
+                            : 'border-[#FF2A6D] bg-[#2a0715]/80 text-white'
+                            }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <BellRing
+                              className={`h-4 w-4 ${al.acknowledged ? 'text-slate-500' : 'text-[#FF2A6D]'
+                                }`}
+                            />
+                            <div>
+                              <p className="font-bold">
+                                {al.patientName} (MRN {al.mrn}) — {al.severity} {al.symptomType}
+                              </p>
+                              <p className="text-[10.5px] text-slate-300">
+                                {al.notes} • {al.timestamp}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => selectPatient(al.mrn)}
+                              className="rounded-sm border border-[#00E5FF]/60 bg-[#00E5FF]/15 px-2 py-1 font-bold text-[#00E5FF]"
+                            >
+                              Select Patient
+                            </button>
+                            {!al.acknowledged ? (
+                              <button
+                                type="button"
+                                onClick={() => acknowledgeAlert(al.id)}
+                                className="inline-flex items-center gap-1 rounded-sm border border-emerald-400/60 bg-emerald-500/20 px-2 py-1 font-bold text-emerald-300"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Acknowledge
+                              </button>
+                            ) : (
+                              <span className="text-emerald-400">✓ Acknowledged</span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </HudPanel>
+
+                <MedicationDosesPanel canPrescribe />
+                <SymptomTrackerPanel viewerRole="clinician" />
+              </div>
+            )}
+
+            {/* Page 5: AI Care Companion & Attending Reports */}
+            {clinicianPage === 'companion' && (
+              <CareCompanionPanel hideTelemetryStrip />
+            )}
+
+            {/* Page 6: Clinical Document & MRI Verification Hub */}
+            {clinicianPage === 'verification_hub' && <VerificationHubView />}
           </div>
         )}
 
-        {session.role === 'clinician' && activeView === 'verification_hub' && (
-          <VerificationHubView />
-        )}
-
         {session.role === 'patient' && <PatientPortalView />}
+
+        {session.role === 'admin' && <AdminPortalView />}
       </main>
 
-      {/* Clinician-Only Modals */}
+      {/* Clinician-Only Modals (Add Patient Modal Removed from Doctor View) */}
       {session.role === 'clinician' && (
         <>
           <MriEvaluatorModal />
           <AttendingReportModal />
-          <AddPatientModal />
         </>
       )}
 
-      {/* Compliance & Clinical Disclaimer Footer */}
       <HudFooter />
     </div>
   );

@@ -96,6 +96,50 @@ export const SymptomLogSchema = z.object({
   notes: z.string().max(500).optional(),
 });
 
+export const PrescriptionSchema = z.object({
+  mrn: PatientMrnSchema,
+  name: z.string().min(2).max(120),
+  dosage: z.string().min(2).max(120),
+  schedule: z.string().min(2).max(120),
+  instructions: z.string().max(300).optional(),
+});
+
+export const AlertAckSchema = z.object({
+  alertId: z.string().min(1),
+});
+
+export const DoctorCreateSchema = z.object({
+  name: z.string().min(2).max(120),
+  email: z.string().email(),
+  password: z.string().min(4).max(64),
+  title: z.string().min(2).max(120),
+  specialty: z.string().min(2).max(160),
+  clearance: z.string().min(2).max(60).default('LEVEL-4 ATTENDING'),
+});
+
+export const DoctorUpdateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(2).max(120).optional(),
+  email: z.string().email().optional(),
+  password: z.string().min(4).max(64).optional(),
+  title: z.string().min(2).max(120).optional(),
+  specialty: z.string().min(2).max(160).optional(),
+  clearance: z.string().min(2).max(60).optional(),
+});
+
+export const PatientUpdateSchema = z.object({
+  mrn: PatientMrnSchema,
+  name: z.string().min(2).max(120).optional(),
+  age: z.number().int().min(1).max(120).optional(),
+  diagnosis: z.string().min(3).max(200).optional(),
+  anatomicalLobe: z.string().min(3).max(120).optional(),
+  treatmentPhase: z.string().min(3).max(180).optional(),
+  kps: z.number().int().min(10).max(100).optional(),
+  nextVisit: z.string().min(2).max(180).optional(),
+  accessPin: z.string().min(4).max(16).optional(),
+  assignedDoctorName: z.string().min(2).max(120).optional(),
+});
+
 export const ChatRequestSchema = z.object({
   prompt: z.string().min(1).max(4000),
   engine: z

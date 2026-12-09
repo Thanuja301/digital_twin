@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { PatientCohortId, PatientProfile, UserRole } from '@/types/clinical';
+import { CLINICIANS } from '@/data/cohortData';
+import { DoctorAccount, PatientCohortId, PatientProfile, UserRole } from '@/types/clinical';
 
 export const SESSION_COOKIE_NAME = 'hc_twin_session';
 
@@ -13,30 +15,26 @@ export interface AuthSession {
   displayName: string;
   emailOrMrn: string;
   clinicianId?: string;
+  clinicianTitle?: string;
+  clinicianClearance?: string;
   patientMrn?: PatientCohortId;
   issuedAt: number;
 }
 
-const CLINICIAN_ACCOUNTS = [
-  {
-    id: 'dr-thorne',
-    email: 'dr.thorne@neurotwin.ai',
-    name: 'Dr. Aris Thorne',
-    password: process.env.CLINICIAN_DEMO_PASSWORD || 'neuro2026',
-  },
-  {
-    id: 'dr-rostova',
-    email: 'dr.rostova@neurotwin.ai',
-    name: 'Dr. Elena Rostova',
-    password: process.env.CLINICIAN_DEMO_PASSWORD || 'neuro2026',
-  },
-  {
-    id: 'dr-vance',
-    email: 'dr.vance@neurotwin.ai',
-    name: 'Dr. Marcus Vance',
-    password: process.env.CLINICIAN_DEMO_PASSWORD || 'neuro2026',
-  },
-];
+const DEFAULT_DOCTORS: DoctorAccount[] = CLINICIANS.map((c) => ({
+  id: c.id,
+  name: c.name,
+  email:
+    c.id === 'dr-thorne'
+      ? 'dr.thorne@neurotwin.ai'
+      : c.id === 'dr-rostova'
+        ? 'dr.rostova@neurotwin.ai'
+        : 'dr.vance@neurotwin.ai',
+  password: process.env.CLINICIAN_DEMO_PASSWORD || 'neuro2026',
+  title: c.title,
+  specialty: c.specialty,
+  clearance: c.clearance,
+}));
 
 const DEFAULT_PATIENT_ACCOUNTS: Array<{
   mrn: PatientCohortId;
@@ -44,33 +42,52 @@ const DEFAULT_PATIENT_ACCOUNTS: Array<{
   name: string;
   pin: string;
 }> = [
-  { mrn: '0042-LT', shortMrn: '0042', name: 'V. Thanuja', pin: '2026' },
-  { mrn: '0043-RF', shortMrn: '0043', name: 'Marcus Chen', pin: '2026' },
-  { mrn: '0044-RP', shortMrn: '0044', name: 'Priya Sharma', pin: '2026' },
-];
+    { mrn: '0042-LT', shortMrn: '0042', name: 'V. Thanuja', pin: '2026' },
+    { mrn: '0043-RF', shortMrn: '0043', name: 'Marcus Chen', pin: '2026' },
+    { mrn: '0044-RP', shortMrn: '0044', name: 'Priya Sharma', pin: '2026' },
+  ];
+
+function readDynamicLocalDb(): {
+  patients?: Record<string, PatientProfile>;
+  doctors?: DoctorAccount[];
+} | null {
+  for (const p of [
+    path.join(os.tmpdir(), 'hc_local_twin_db.json'),
+    path.join(process.cwd(), 'database', 'local_twin_db.json'),
+  ]) {
+    try {
+      if (fs.existsSync(p)) {
+        return JSON.parse(fs.readFileSync(p, 'utf8'));
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return null;
+}
+
+function getDynamicDoctors(): DoctorAccount[] {
+  const db = readDynamicLocalDb();
+  if (db?.doctors && db.doctors.length > 0) return db.doctors;
+  return DEFAULT_DOCTORS;
+}
 
 function getPatientAccountsFromDb() {
   const list = [...DEFAULT_PATIENT_ACCOUNTS];
-  try {
-    const dbPath = path.join(process.cwd(), 'database', 'local_twin_db.json');
-    if (fs.existsSync(dbPath)) {
-      const parsed = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-      const patients = parsed?.patients as Record<string, PatientProfile> | undefined;
-      if (patients) {
-        for (const p of Object.values(patients)) {
-          if (!list.some((x) => x.mrn.toLowerCase() === p.mrn.toLowerCase())) {
-            list.push({
-              mrn: p.mrn,
-              shortMrn: p.mrn.split('-')[0],
-              name: p.name,
-              pin: p.accessPin || '2026',
-            });
-          }
-        }
-      }
+  const db = readDynamicLocalDb();
+  const patients = db?.patients;
+  if (patients) {
+    for (const p of Object.values(patients)) {
+      const idx = list.findIndex((x) => x.mrn.toLowerCase() === p.mrn.toLowerCase());
+      const entry = {
+        mrn: p.mrn,
+        shortMrn: p.mrn.split('-')[0],
+        name: p.name,
+        pin: p.accessPin || '2026',
+      };
+      if (idx >= 0) list[idx] = entry;
+      else list.push(entry);
     }
-  } catch {
-    // Fallback to defaults
   }
   return list;
 }
@@ -147,7 +164,20 @@ export function assertClinicianRole(session: AuthSession | null): NextResponse |
   }
   if (session.role !== 'clinician') {
     return NextResponse.json(
-      { ok: false, error: 'Forbidden: Authorized hospital staff / clinician role required.' },
+      { ok: false, error: 'Forbidden: Authorized clinician role required.' },
+      { status: 403 }
+    );
+  }
+  return null;
+}
+
+export function assertAdminRole(session: AuthSession | null): NextResponse | null {
+  if (!session) {
+    return NextResponse.json({ ok: false, error: 'Authentication required' }, { status: 401 });
+  }
+  if (session.role !== 'admin') {
+    return NextResponse.json(
+      { ok: false, error: 'Forbidden: System Administrator clearance required.' },
       { status: 403 }
     );
   }
@@ -162,9 +192,27 @@ export function authenticateUser(params: {
 }): AuthSession | null {
   const cleanId = params.identifier.trim().toLowerCase();
 
+  if (params.role === 'admin') {
+    const adminEmail = (process.env.ADMIN_EMAIL || 'admin@neurotwin.ai').toLowerCase();
+    const adminPass = process.env.ADMIN_DEMO_PASSWORD || 'admin2026';
+    if (cleanId !== 'admin' && cleanId !== adminEmail) return null;
+    if (!params.quickLogin && params.secret !== adminPass) return null;
+    return {
+      authenticated: true,
+      role: 'admin',
+      displayName: 'Hospital System Administrator',
+      emailOrMrn: adminEmail,
+      issuedAt: Date.now(),
+    };
+  }
+
   if (params.role === 'clinician') {
-    const doc = CLINICIAN_ACCOUNTS.find(
-      (c) => c.id === cleanId || c.email.toLowerCase() === cleanId
+    const doctors = getDynamicDoctors();
+    const doc = doctors.find(
+      (c) =>
+        c.id.toLowerCase() === cleanId ||
+        c.email.toLowerCase() === cleanId ||
+        c.name.toLowerCase() === cleanId
     );
     if (!doc) return null;
     if (!params.quickLogin && params.secret !== doc.password) {
@@ -176,6 +224,8 @@ export function authenticateUser(params: {
       displayName: doc.name,
       emailOrMrn: doc.email,
       clinicianId: doc.id,
+      clinicianTitle: doc.title,
+      clinicianClearance: doc.clearance,
       issuedAt: Date.now(),
     };
   }
