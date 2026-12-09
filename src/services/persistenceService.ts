@@ -505,8 +505,8 @@ export async function createNewPatientRecord(input: {
     input.rcbvPerfusion > 1.75
       ? 'CRITICAL'
       : input.etCm3 < 4
-      ? 'MILD'
-      : 'MODERATE';
+        ? 'MILD'
+        : 'MODERATE';
 
   const newPatient: PatientProfile = {
     mrn: input.mrn,
@@ -568,8 +568,8 @@ export async function createNewPatientRecord(input: {
         triageLevel === 'CRITICAL'
           ? 'Triage: HIGH / ESCALATE'
           : triageLevel === 'MILD'
-          ? 'Triage: MILD / ROUTINE'
-          : 'Triage: MODERATE / MONITOR',
+            ? 'Triage: MILD / ROUTINE'
+            : 'Triage: MODERATE / MONITOR',
       emergencyAlert: false,
       curveData: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24].map((week) => ({
         week,
@@ -694,6 +694,7 @@ export async function attachUploadedMriScan(
   mrn: PatientCohortId,
   params: {
     uploadedScanUrl: string;
+    tumorDetected?: boolean;
     tumor3dOffset?: [number, number, number];
     etCm3?: number;
     tcCm3?: number;
@@ -711,6 +712,19 @@ export async function attachUploadedMriScan(
   if (params.tcCm3 !== undefined) patient.segmentation.tcCm3 = params.tcCm3;
   if (params.edCm3 !== undefined) patient.segmentation.edCm3 = params.edCm3;
   if (params.wtCm3 !== undefined) patient.segmentation.wtCm3 = params.wtCm3;
+
+  if (params.tumorDetected === false) {
+    patient.rano.classification = 'Normal / No Active Tumor';
+    patient.rano.recurrenceRiskLabel = 'No focal tumor detected';
+    patient.rano.triageLevel = 'MILD';
+    patient.rano.triageLabel = 'Triage: MILD / ROUTINE';
+    patient.rano.emergencyAlert = false;
+  } else if (params.tumorDetected === true) {
+    patient.rano.classification = 'High-Probability Intracranial Lesion';
+    patient.rano.recurrenceRiskLabel = 'Requires clinical correlation';
+    patient.rano.triageLevel = 'CRITICAL';
+    patient.rano.triageLabel = 'Triage: HIGH / ESCALATE';
+  }
 
   appendAudit(db, 'upload_mri_scan', mrn, params.uploadedScanUrl);
   return patient;

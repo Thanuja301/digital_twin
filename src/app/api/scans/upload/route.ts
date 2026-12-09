@@ -161,6 +161,7 @@ export async function POST(req: Request) {
     const uploadedScanUrl = `/api/scans/upload?file=${encodeURIComponent(previewFile)}`;
     const updatedPatient = await attachUploadedMriScan(mrn, {
       uploadedScanUrl,
+      tumorDetected: prediction.tumorDetected,
       tumor3dOffset: prediction.tumor3dOffsetEstimate,
       etCm3: prediction.estimatedVolumetrics?.etCm3,
       tcCm3: prediction.estimatedVolumetrics?.tcCm3,

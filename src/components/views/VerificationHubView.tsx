@@ -25,6 +25,7 @@ interface MriUploadAnalysis {
   prediction: {
     tumorDetected: boolean;
     tumorProbabilityPct: number;
+    normalConfidencePct?: number;
     classification: string;
     estimatedVolumetrics: {
       etCm3: number;
@@ -362,14 +363,35 @@ export function VerificationHubView() {
           >
             {mriResult ? (
               <div className="space-y-3 font-mono-hud">
-                <div className="rounded-sm border border-emerald-400/60 bg-emerald-950/25 p-3">
+                <div
+                  className={cn(
+                    'rounded-sm border p-3',
+                    mriResult.prediction.tumorDetected
+                      ? 'border-[#FF2A6D]/70 bg-[#2a0715]/85'
+                      : 'border-emerald-400/60 bg-emerald-950/25'
+                  )}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 text-xs font-bold',
+                        mriResult.prediction.tumorDetected
+                          ? 'text-[#FF2A6D]'
+                          : 'text-emerald-300'
+                      )}
+                    >
                       <Brain className="h-4 w-4" />
-                      MRI SCAN ACCEPTED & CLASSIFIED ({mriResult.filename})
+                      {mriResult.prediction.tumorDetected
+                        ? `LESION DETECTED (${mriResult.filename})`
+                        : `NORMAL / HEALTHY SCAN (${mriResult.filename})`}
                     </span>
                     <span className="rounded bg-black/40 px-2 py-0.5 text-[9.5px] font-bold text-[#00E5FF]">
-                      {mriResult.prediction.tumorProbabilityPct}% CONF
+                      {mriResult.prediction.tumorDetected
+                        ? `${mriResult.prediction.tumorProbabilityPct}% TUMOR CONF`
+                        : `${
+                            mriResult.prediction.normalConfidencePct ??
+                            (100 - mriResult.prediction.tumorProbabilityPct).toFixed(2)
+                          }% HEALTHY CONF`}
                     </span>
                   </div>
                   <p className="mt-1.5 text-[11px] font-bold text-white">

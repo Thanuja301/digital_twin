@@ -132,14 +132,19 @@ def predict(image_path: Path):
 
     estimated_et = round(max(1.2, prob * 24.5), 1) if detected else 0.0
     estimated_tc = round(estimated_et * 1.3, 1) if detected else 0.0
-    estimated_ed = round(estimated_et * 1.75, 1) if detected else 2.4
+    estimated_ed = round(estimated_et * 1.75, 1) if detected else 0.0
     estimated_wt = round(estimated_et + estimated_tc + estimated_ed, 1)
 
     return {
         "previewFilename": preview_filename,
         "tumorDetected": detected,
         "tumorProbabilityPct": round(prob * 100.0, 2),
-        "classification": "HIGH-PROBABILITY INTRACRANIAL LESION" if detected else "NO FOCAL TUMOR DETECTED",
+        "normalConfidencePct": round((1.0 - prob) * 100.0, 2),
+        "classification": (
+            "HIGH-PROBABILITY INTRACRANIAL LESION"
+            if detected
+            else "NORMAL / HEALTHY BRAIN SCAN (NO TUMOR DETECTED)"
+        ),
         "saliencyCentroidNorm": {"x": round(cx, 3), "y": round(cy, 3)},
         "tumor3dOffsetEstimate": [offset_x, 0.12, offset_z],
         "estimatedVolumetrics": {

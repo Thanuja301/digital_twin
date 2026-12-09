@@ -42,8 +42,11 @@ export function MriSegmentationPanel() {
       const data = await resp.json();
       if (resp.ok && data.ok && data.patient) {
         applyUploadedMriToPatient(patient.mrn, data.patient);
+        const conf = data.prediction.tumorDetected
+          ? data.prediction.tumorProbabilityPct
+          : data.prediction.normalConfidencePct ?? (100 - data.prediction.tumorProbabilityPct).toFixed(2);
         setUploadStatus(
-          `CNN: ${data.prediction.classification} (${data.prediction.tumorProbabilityPct}%)`
+          `CNN: ${data.prediction.classification} (${conf}% conf)`
         );
       } else {
         setUploadStatus(data.error || 'Upload failed');
