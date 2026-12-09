@@ -1,0 +1,124 @@
+{
+  "trained_at": "2026-12-09T15:14:41.260204+00:00",
+  "architecture": "PyTorch BrainMriCNN (3-Stage Conv2d + BatchNorm + AdaptiveAvgPool)",
+  "dataset": {
+    "source_dir": "data/sample_scans/brain_tumor_dataset",
+    "total_images": 253,
+    "tumor_positive_yes": 155,
+    "tumor_negative_no": 98,
+    "train_split": 202,
+    "holdout_split": 51,
+    "sample_yes_files": [
+      "yes/Y1.jpg",
+      "yes/Y10.jpg",
+      "yes/Y100.JPG",
+      "yes/Y101.jpg",
+      "yes/Y102.jpg",
+      "yes/Y103.jpg",
+      "yes/Y104.jpg",
+      "yes/Y105.jpg",
+      "yes/Y106.jpg",
+      "yes/Y107.jpg",
+      "yes/Y108.jpg",
+      "yes/Y109.JPG"
+    ],
+    "sample_no_files": [
+      "no/1 no.jpeg",
+      "no/10 no.jpg",
+      "no/11 no.jpg",
+      "no/12 no.jpg",
+      "no/13 no.jpg",
+      "no/14 no.jpg",
+      "no/15 no.jpg",
+      "no/17 no.jpg",
+      "no/18 no.jpg",
+      "no/19 no.jpg",
+      "no/2 no.jpeg",
+      "no/20 no.jpg"
+    ]
+  },
+  "holdout_metrics": {
+    "accuracy": 86.27,
+    "sensitivity": 93.55,
+    "specificity": 75.0,
+    "roc_auc": 0.9452,
+    "pr_auc": 0.9655,
+    "confusion_matrix": {
+      "tn": 15,
+      "fp": 5,
+      "fn": 2,
+      "tp": 29
+    }
+  },
+  "nifti_volumes_0042": {
+    "T1": {
+      "filename": "0042_followup_scan_t1.nii.gz",
+      "shape": [
+        64,
+        64,
+        48
+      ],
+      "voxel_spacing_mm": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "min_intensity": 0.0,
+      "max_intensity": 0.76,
+      "mean_intensity": 0.159,
+      "nonzero_voxel_pct": 30.98
+    },
+    "T1CE": {
+      "filename": "0042_followup_scan_t1ce.nii.gz",
+      "shape": [
+        64,
+        64,
+        48
+      ],
+      "voxel_spacing_mm": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "min_intensity": 0.0,
+      "max_intensity": 1.0,
+      "mean_intensity": 0.166,
+      "nonzero_voxel_pct": 30.98
+    },
+    "T2": {
+      "filename": "0042_followup_scan_t2.nii.gz",
+      "shape": [
+        64,
+        64,
+        48
+      ],
+      "voxel_spacing_mm": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "min_intensity": 0.0,
+      "max_intensity": 1.0,
+      "mean_intensity": 0.156,
+      "nonzero_voxel_pct": 30.98
+    },
+    "FLAIR": {
+      "filename": "0042_followup_scan_flair.nii.gz",
+      "shape": [
+        64,
+        64,
+        48
+      ],
+      "voxel_spacing_mm": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "min_intensity": 0.0,
+      "max_intensity": 1.0,
+      "mean_intensity": 0.131,
+      "nonzero_voxel_pct": 30.98
+    }
+  },
+  "checkpoint_file": "database/trained_mri_classifier.pt"
+}

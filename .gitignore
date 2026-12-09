@@ -26,7 +26,13 @@ yarn-debug.log*
 yarn-error.log*
 
 # local env files
+.env
 .env*.local
+
+# runtime uploads, raw dataset archives & ephemeral db cache
+data/uploaded_scans/
+data/archive*/
+database/local_twin_db.json
 
 # vercel
 .vercel

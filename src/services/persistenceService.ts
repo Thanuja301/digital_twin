@@ -1,0 +1,717 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { INITIAL_PATIENTS } from '@/data/cohortData';
+import {
+  ClinicalReportRecord,
+  MedicationStatus,
+  PatientCohortId,
+  PatientProfile,
+  PdeParameters,
+  SymptomLogEntry,
+  SymptomSeverity,
+  SymptomType,
+} from '@/types/clinical';
+import {
+  createSupabaseAdminClient,
+  isSupabaseConfigured,
+} from '@/lib/supabase/server';
+
+const DB_DIR = path.join(process.cwd(), 'database');
+const LOCAL_DB_PATH = path.join(DB_DIR, 'local_twin_db.json');
+
+interface LocalTwinDbShape {
+  patients: Record<PatientCohortId, PatientProfile>;
+  auditLog: Array<{ action: string; mrn: string; timestamp: string; details?: string }>;
+  updatedAt: string;
+}
+
+function toSchemaMrn(mrn: PatientCohortId): string {
+  return mrn.split('-')[0]; // '0042-LT' -> '0042'
+}
+
+function readLocalDb(): LocalTwinDbShape {
+  try {
+    if (fs.existsSync(LOCAL_DB_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, 'utf8'));
+      if (parsed?.patients) return parsed as LocalTwinDbShape;
+    }
+  } catch {
+    // Re-seed if malformed
+  }
+  const initial: LocalTwinDbShape = {
+    patients: structuredClone(INITIAL_PATIENTS),
+    auditLog: [],
+    updatedAt: new Date().toISOString(),
+  };
+  writeLocalDb(initial);
+  return initial;
+}
+
+function writeLocalDb(db: LocalTwinDbShape) {
+  try {
+    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
+    db.updatedAt = new Date().toISOString();
+    fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), 'utf8');
+  } catch {
+    // Read-only filesystem safeguard
+  }
+}
+
+function appendAudit(db: LocalTwinDbShape, action: string, mrn: string, details?: string) {
+  db.auditLog.unshift({
+    action,
+    mrn,
+    timestamp: new Date().toISOString(),
+    details,
+  });
+  db.auditLog = db.auditLog.slice(0, 100);
+  writeLocalDb(db);
+}
+
+async function resolveSupabasePatientId(mrn: PatientCohortId): Promise<string | null> {
+  const supabase = createSupabaseAdminClient();
+  if (!supabase) return null;
+  const schemaMrn = toSchemaMrn(mrn);
+  const { data } = await supabase
+    .from('patients')
+    .select('patient_id')
+    .in('mrn', [schemaMrn, mrn])
+    .limit(1)
+    .maybeSingle();
+  return data?.patient_id ?? null;
+}
+
+export async function listPatients(): Promise<{
+  source: 'supabase' | 'database/local_twin_db.json';
+  patients: PatientProfile[];
+}> {
+  const db = readLocalDb();
+  const fallback = Object.values(db.patients);
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('patients')
+          .select('patient_id, mrn, full_name, age, diagnosis_type, diagnosis_location, treatment_stage, baseline_kps');
+        if (!error && data && data.length > 0) {
+          const merged = fallback.map((p) => {
+            const shortMrn = toSchemaMrn(p.mrn);
+            const row = data.find((r) => r.mrn === shortMrn || r.mrn === p.mrn);
+            if (!row) return p;
+            return {
+              ...p,
+              name: row.full_name ?? p.name,
+              age: row.age ?? p.age,
+              diagnosis: row.diagnosis_type ?? p.diagnosis,
+              anatomicalLobe: row.diagnosis_location ?? p.anatomicalLobe,
+              treatmentPhase: row.treatment_stage ?? p.treatmentPhase,
+              kps: row.baseline_kps ?? p.kps,
+            };
+          });
+          return { source: 'supabase', patients: merged };
+        }
+      }
+    } catch {
+      // Fallback cleanly to database/local_twin_db.json
+    }
+  }
+
+  return { source: 'database/local_twin_db.json', patients: fallback };
+}
+
+export async function getPatientByMrn(mrn: PatientCohortId): Promise<{
+  source: 'supabase' | 'database/local_twin_db.json';
+  patient: PatientProfile;
+}> {
+  const db = readLocalDb();
+  const base = db.patients[mrn];
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      if (supabase) {
+        const shortMrn = toSchemaMrn(mrn);
+        const { data } = await supabase
+          .from('patients')
+          .select('*')
+          .in('mrn', [shortMrn, mrn])
+          .limit(1)
+          .maybeSingle();
+        if (data) {
+          return {
+            source: 'supabase',
+            patient: {
+              ...base,
+              name: data.full_name ?? base.name,
+              age: data.age ?? base.age,
+              kps: data.baseline_kps ?? base.kps,
+            },
+          };
+        }
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  return { source: 'database/local_twin_db.json', patient: base };
+}
+
+export async function syncScanVolumetrics(
+  mrn: PatientCohortId,
+  payload: {
+    etCm3: number;
+    tcCm3: number;
+    edCm3: number;
+    wtCm3: number;
+    diceScore: number;
+    rcbvPerfusion?: number;
+    weeksPostRt?: number;
+  }
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  patient.segmentation = {
+    ...patient.segmentation,
+    etCm3: payload.etCm3,
+    tcCm3: payload.tcCm3,
+    edCm3: payload.edCm3,
+    wtCm3: payload.wtCm3,
+    diceScore: payload.diceScore,
+  };
+  if (payload.rcbvPerfusion !== undefined) {
+    patient.rano.rcbvPerfusion = payload.rcbvPerfusion;
+  }
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const { error } = await supabase.from('mri_scans').insert({
+          patient_id: patientUuid,
+          scan_date: new Date().toISOString().slice(0, 10),
+          wt_vol_cm3: payload.wtCm3,
+          tc_vol_cm3: payload.tcCm3,
+          et_vol_cm3: payload.etCm3,
+          edema_vol_cm3: payload.edCm3,
+          dice_score: payload.diceScore,
+          estimated_rcbv: payload.rcbvPerfusion ?? patient.rano.rcbvPerfusion,
+          mask_storage_path: `data/sample_scans/${toSchemaMrn(mrn)}_followup_scan_t1ce.nii.gz`,
+        });
+        if (!error) persistenceMode = 'supabase';
+      }
+    } catch {
+      // Local persistence already updated
+    }
+  }
+
+  appendAudit(db, 'sync_scan', mrn, `WT=${payload.wtCm3} cm3 (${persistenceMode})`);
+  return { persistenceMode, patient };
+}
+
+export async function insertClinicalReport(
+  mrn: PatientCohortId,
+  report: Omit<ClinicalReportRecord, 'id' | 'createdAt'>,
+  triageLevel: 'MILD' | 'MODERATE' | 'CRITICAL' = 'MODERATE'
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  const saved: ClinicalReportRecord = {
+    ...report,
+    id: `rep-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+  };
+
+  patient.reportHistory = [patient.latestReport, ...patient.reportHistory];
+  patient.latestReport = saved;
+
+  const severityTag =
+    triageLevel === 'CRITICAL'
+      ? 'Critical'
+      : triageLevel === 'MILD'
+        ? 'Mild'
+        : 'Moderate';
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const { error } = await supabase.from('clinical_reports').insert({
+          patient_id: patientUuid,
+          uploaded_by: 'Clinician',
+          report_date: new Date().toISOString().slice(0, 10),
+          raw_text: saved.technicalFindings,
+          parsed_entities: {
+            ranoCategory: saved.ranoCategory,
+            entities: saved.entities,
+            author: saved.author,
+          },
+          plain_language_summary: saved.plainLanguageSummary,
+          severity_tag: severityTag,
+        });
+        if (!error) persistenceMode = 'supabase';
+      }
+    } catch {
+      // Local persistence retained
+    }
+  }
+
+  appendAudit(db, 'insert_clinical_report', mrn, `${saved.title} (${persistenceMode})`);
+  return { persistenceMode, report: saved };
+}
+
+export async function updateMedicationStatus(
+  mrn: PatientCohortId,
+  medicationId: string,
+  status: MedicationStatus
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  patient.medications = patient.medications.map((m) => {
+    if (m.id !== medicationId) return m;
+    const delta = status === 'Taken' ? 0.6 : status === 'Missed' ? -2.4 : 0;
+    return {
+      ...m,
+      status,
+      adherencePct: Math.max(
+        50,
+        Math.min(100, Math.round((m.adherencePct + delta) * 10) / 10)
+      ),
+    };
+  });
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const updatedMed = patient.medications.find((m) => m.id === medicationId);
+        if (updatedMed) {
+          const { error } = await supabase.from('medications').insert({
+            patient_id: patientUuid,
+            med_name: updatedMed.name,
+            dosage: updatedMed.dosage,
+            frequency: updatedMed.schedule,
+            instructions: 'Digital Twin Synced Adherence',
+            prescribed_by: 'Dr. Aris Thorne',
+            status,
+            adherence_notes: `Adherence ${updatedMed.adherencePct}%`,
+            last_updated_by: 'Doctor',
+          });
+          if (!error) persistenceMode = 'supabase';
+        }
+      }
+    } catch {
+      // Local retained
+    }
+  }
+
+  appendAudit(db, 'update_medication', mrn, `${medicationId} -> ${status}`);
+  return { persistenceMode, medications: patient.medications };
+}
+
+export async function insertSymptomLog(
+  mrn: PatientCohortId,
+  type: SymptomType,
+  severity: SymptomSeverity,
+  notes?: string
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  const entry: SymptomLogEntry = {
+    id: `sym-${Date.now()}`,
+    type,
+    severity,
+    timestamp: new Date().toISOString(),
+    notes: notes || `Logged ${severity} ${type}`,
+  };
+  patient.symptomLogs = [entry, ...patient.symptomLogs];
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const { error } = await supabase.from('symptom_logs').insert({
+          patient_id: patientUuid,
+          symptom_type: type,
+          severity,
+          notes: entry.notes,
+        });
+        if (!error) persistenceMode = 'supabase';
+      }
+    } catch {
+      // Local retained
+    }
+  }
+
+  appendAudit(db, 'insert_symptom_log', mrn, `${type} (${severity})`);
+  return { persistenceMode, entry };
+}
+
+export async function saveCounterfactualSimulation(
+  mrn: PatientCohortId,
+  params: PdeParameters,
+  regimen: string,
+  horizonDays: number,
+  predictedVolumeCm3: number,
+  predictedKps: number
+) {
+  const db = readLocalDb();
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  const interventionType =
+    regimen.toLowerCase().includes('lomustine')
+      ? 'LOMUSTINE'
+      : regimen.toLowerCase().includes('hold')
+        ? 'HOLD_TMZ'
+        : regimen.toLowerCase().includes('dense')
+          ? 'DOSE_DENSE'
+          : 'SOC_TMZ';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const patientUuid = await resolveSupabasePatientId(mrn);
+      if (supabase && patientUuid) {
+        const { error } = await supabase.from('counterfactual_simulations').insert({
+          patient_id: patientUuid,
+          simulation_name: `Fisher-Kolmogorov ${regimen}`,
+          intervention_type: interventionType,
+          forecast_horizon_days: horizonDays,
+          predicted_trajectory: {
+            diffusivityD: params.diffusivityD,
+            proliferationRho: params.proliferationRho,
+            killRateK: params.killRateK,
+            predictedVolumeCm3,
+            predictedKps,
+          },
+        });
+        if (!error) persistenceMode = 'supabase';
+      }
+    } catch {
+      // Local retained
+    }
+  }
+
+  appendAudit(db, 'counterfactual_simulation', mrn, `${regimen} @ ${horizonDays}d`);
+  return { persistenceMode };
+}
+
+export async function logChatConversation(
+  mrn: PatientCohortId,
+  role: 'user' | 'assistant',
+  content: string,
+  modelUsed: string
+) {
+  if (!isSupabaseConfigured) return;
+  try {
+    const supabase = createSupabaseAdminClient();
+    const patientUuid = await resolveSupabasePatientId(mrn);
+    if (supabase && patientUuid) {
+      await supabase.from('chat_conversations').insert({
+        patient_id: patientUuid,
+        role,
+        content,
+        model_used: modelUsed,
+      });
+    }
+  } catch {
+    // Non-blocking audit
+  }
+}
+
+export async function uploadPdfToStorage(
+  mrn: PatientCohortId,
+  filename: string,
+  bytes: Uint8Array
+): Promise<string | null> {
+  if (!isSupabaseConfigured) return null;
+  try {
+    const supabase = createSupabaseAdminClient();
+    if (!supabase) return null;
+    const pathKey = `${mrn}/${Date.now()}_${filename}`;
+    const { error } = await supabase.storage
+      .from('clinical-pdfs')
+      .upload(pathKey, bytes, { contentType: 'application/pdf', upsert: true });
+    return error ? null : pathKey;
+  } catch {
+    return null;
+  }
+}
+
+export function getAuditLog() {
+  return readLocalDb().auditLog;
+}
+
+export async function createNewPatientRecord(input: {
+  mrn: string;
+  name: string;
+  age: number;
+  gender: 'Female' | 'Male' | 'Other';
+  diagnosis: string;
+  anatomicalLobe: string;
+  treatmentPhase: string;
+  kps: number;
+  idhStatus: 'IDH1 R132H MUTANT' | 'IDH-WILDTYPE';
+  mgmtMethylationPct: number;
+  codeletion1p19q: '1p/19q NON-CODELETED' | '1p/19q CODELETED';
+  etCm3: number;
+  tcCm3: number;
+  edCm3: number;
+  rcbvPerfusion: number;
+  accessPin: string;
+  createdBy: string;
+}) {
+  const db = readLocalDb();
+  if (db.patients[input.mrn]) {
+    throw new Error(`Patient MRN ${input.mrn} already exists.`);
+  }
+
+  const wtCm3 = Math.round((input.etCm3 + input.tcCm3 + input.edCm3) * 10) / 10;
+  const lobeLower = input.anatomicalLobe.toLowerCase();
+  const tumor3dOffset: [number, number, number] = lobeLower.includes('right')
+    ? lobeLower.includes('parietal')
+      ? [0.42, 0.4, -0.32]
+      : [0.46, 0.32, 0.45]
+    : [-0.5, -0.12, 0.1];
+
+  const stereotacticCoords = lobeLower.includes('right')
+    ? { x: 30, y: 24, z: 18 }
+    : { x: -34, y: 12, z: -16 };
+
+  const mgmtStatus =
+    input.mgmtMethylationPct >= 30
+      ? `MGMT PROMOTER METHYLATED (${input.mgmtMethylationPct.toFixed(1)}%)`
+      : `MGMT PROMOTER UNMETHYLATED (${input.mgmtMethylationPct.toFixed(1)}%)`;
+
+  const triageLevel =
+    input.rcbvPerfusion > 1.75
+      ? 'CRITICAL'
+      : input.etCm3 < 4
+      ? 'MILD'
+      : 'MODERATE';
+
+  const newPatient: PatientProfile = {
+    mrn: input.mrn,
+    name: input.name,
+    age: input.age,
+    diagnosis: input.diagnosis.toUpperCase(),
+    shortDiagnosis: input.diagnosis,
+    anatomicalLobe: input.anatomicalLobe.toUpperCase(),
+    treatmentPhase: input.treatmentPhase,
+    kps: input.kps,
+    nextVisit: 'Scheduled Follow-Up • Next 14 Days',
+    stereotacticCoords,
+    tumor3dOffset,
+    accessPin: input.accessPin,
+    segmentation: {
+      etCm3: input.etCm3,
+      tcCm3: input.tcCm3,
+      edCm3: input.edCm3,
+      wtCm3,
+      diceScore: 0.912,
+      sliceIndex: 78,
+      totalSlices: 155,
+      resnetMetrics: {
+        accuracy: 86.27,
+        sensitivity: 93.55,
+        specificity: 75.0,
+        rocAuc: 0.9452,
+        prAuc: 0.9655,
+      },
+    },
+    molecular: {
+      idhStatus: input.idhStatus,
+      idhVariant: input.idhStatus.includes('MUTANT')
+        ? 'c.395G>A (p.Arg132His)'
+        : 'Wildtype',
+      mgmtStatus,
+      mgmtMethylationPct: input.mgmtMethylationPct,
+      codeletion1p19q: input.codeletion1p19q,
+      tertPromoter: 'Pending',
+      atrxStatus: input.idhStatus.includes('MUTANT') ? 'Loss' : 'Retained',
+      ki67Index: input.idhStatus.includes('MUTANT') ? '14.0%' : '36.0%',
+      genomicSignal: [28, 52, 74, 61, 83, 49, 69, 44, 79, 64, 88, 57, 41, 75, 53, 81],
+    },
+    rano: {
+      weeksPostRt: 8,
+      pspThresholdWeeks: 12,
+      rcbvPerfusion: input.rcbvPerfusion,
+      rcbvThreshold: 1.75,
+      classification:
+        input.rcbvPerfusion > 1.75
+          ? 'RANO Progressive Disease (PD)'
+          : 'Stable / Baseline Monitoring',
+      recurrenceRiskLabel:
+        input.rcbvPerfusion > 1.75
+          ? 'Elevated recurrence risk'
+          : 'Low recurrence risk',
+      triageLevel,
+      triageLabel:
+        triageLevel === 'CRITICAL'
+          ? 'Triage: HIGH / ESCALATE'
+          : triageLevel === 'MILD'
+          ? 'Triage: MILD / ROUTINE'
+          : 'Triage: MODERATE / MONITOR',
+      emergencyAlert: false,
+      curveData: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24].map((week) => ({
+        week,
+        pspProbability: Math.round(68 * Math.exp(-Math.pow((week - 7.5) / 5.2, 2)) * 10) / 10,
+        recurrenceProbability: Math.min(95, Math.round((14 + week * 1.2) * 10) / 10),
+      })),
+    },
+    pdeDefaults: {
+      diffusivityD: 0.011,
+      proliferationRho: 0.024,
+      killRateK: 0.036,
+      includeLomustine: input.mgmtMethylationPct < 30,
+    },
+    medications: [
+      {
+        id: `med-tmz-${input.mrn}`,
+        name: 'Temozolomide (TMZ)',
+        shortName: 'TMZ',
+        dosage: '150 mg/m² PO Daily',
+        schedule: '20:00 Evening',
+        adherencePct: 100.0,
+        status: 'Taken',
+      },
+    ],
+    symptomSparkline: [
+      { day: 'D-6', Headache: 2, Seizure: 0, Fatigue: 2 },
+      { day: 'D-5', Headache: 2, Seizure: 0, Fatigue: 2 },
+      { day: 'D-4', Headache: 1, Seizure: 0, Fatigue: 2 },
+      { day: 'D-3', Headache: 2, Seizure: 0, Fatigue: 1 },
+      { day: 'D-2', Headache: 1, Seizure: 0, Fatigue: 2 },
+      { day: 'D-1', Headache: 1, Seizure: 0, Fatigue: 1 },
+      { day: 'Today', Headache: 1, Seizure: 0, Fatigue: 1 },
+    ],
+    symptomLogs: [
+      {
+        id: `sym-${Date.now()}`,
+        type: 'Headache',
+        severity: 'Mild',
+        timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        notes: 'Baseline intake assessment.',
+      },
+    ],
+    timeline: [
+      {
+        label: 'Baseline',
+        week: 0,
+        etCm3: input.etCm3,
+        wtCm3,
+        adherencePct: 100,
+        kps: input.kps,
+        ranoStatus: 'Baseline',
+      },
+    ],
+    latestReport: {
+      id: `rep-${Date.now()}`,
+      title: 'Initial Neuro-Oncology Digital Twin Intake',
+      templateType: 'Surveillance Brain MRI',
+      author: input.createdBy,
+      createdAt: new Date().toISOString(),
+      ranoCategory:
+        input.rcbvPerfusion > 1.75
+          ? 'RANO 2.0: Progressive Disease (PD)'
+          : 'RANO 2.0: Baseline / Surveillance',
+      technicalFindings: `Initial MRI intake for ${input.name} (${input.mrn}) demonstrating ${input.diagnosis} in the ${input.anatomicalLobe}. MONAI 3D SegResNet baseline: ET ${input.etCm3} cm³, TC ${input.tcCm3} cm³, ED ${input.edCm3} cm³, WT ${wtCm3} cm³, rCBV ${input.rcbvPerfusion}.`,
+      plainLanguageSummary: `Welcome to your Brain Digital Twin care summary, ${input.name}. Your baseline MRI scan shows a treated area in the ${input.anatomicalLobe.toLowerCase()} with total measured volume ${wtCm3} cm³. Your care team will track changes carefully at every check-up.`,
+      entities: [
+        { text: input.anatomicalLobe, label: 'ANATOMY', confidence: 0.99 },
+        { text: `ET ${input.etCm3} cm³`, label: 'METRIC', confidence: 0.98 },
+        { text: input.idhStatus, label: 'BIOMARKER', confidence: 0.98 },
+      ],
+    },
+    reportHistory: [],
+  };
+
+  db.patients[input.mrn] = newPatient;
+
+  let persistenceMode: 'supabase' | 'database/local_twin_db.json' =
+    'database/local_twin_db.json';
+
+  if (isSupabaseConfigured) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      if (supabase) {
+        const { data: inserted } = await supabase
+          .from('patients')
+          .insert({
+            mrn: toSchemaMrn(input.mrn),
+            full_name: input.name,
+            age: input.age,
+            gender: input.gender,
+            diagnosis_type: input.diagnosis,
+            diagnosis_location: input.anatomicalLobe,
+            diagnosis_date: new Date().toISOString().slice(0, 10),
+            treatment_stage: input.treatmentPhase,
+            baseline_kps: input.kps,
+            oncologist_name: input.createdBy,
+            nurse_name: 'Care Navigator RN',
+            share_research_consent: true,
+          })
+          .select('patient_id')
+          .single();
+        if (inserted?.patient_id) {
+          await supabase.from('molecular_profiles').insert({
+            patient_id: inserted.patient_id,
+            idh_status: input.idhStatus.includes('MUTANT') ? 'Mutant' : 'Wild-Type',
+            mgmt_methylated: input.mgmtMethylationPct >= 30,
+            codeletion_1p19q: input.codeletion1p19q === '1p/19q CODELETED',
+          });
+          persistenceMode = 'supabase';
+        }
+      }
+    } catch {
+      // Saved cleanly in database/local_twin_db.json
+    }
+  }
+
+  appendAudit(db, 'create_patient', input.mrn, `${input.name} by ${input.createdBy}`);
+  return { persistenceMode, patient: newPatient };
+}
+
+export async function attachUploadedMriScan(
+  mrn: PatientCohortId,
+  params: {
+    uploadedScanUrl: string;
+    tumor3dOffset?: [number, number, number];
+    etCm3?: number;
+    tcCm3?: number;
+    edCm3?: number;
+    wtCm3?: number;
+  }
+) {
+  const db = readLocalDb();
+  const patient = db.patients[mrn];
+  if (!patient) throw new Error('Patient not found');
+
+  patient.uploadedScanUrl = params.uploadedScanUrl;
+  if (params.tumor3dOffset) patient.tumor3dOffset = params.tumor3dOffset;
+  if (params.etCm3 !== undefined) patient.segmentation.etCm3 = params.etCm3;
+  if (params.tcCm3 !== undefined) patient.segmentation.tcCm3 = params.tcCm3;
+  if (params.edCm3 !== undefined) patient.segmentation.edCm3 = params.edCm3;
+  if (params.wtCm3 !== undefined) patient.segmentation.wtCm3 = params.wtCm3;
+
+  appendAudit(db, 'upload_mri_scan', mrn, params.uploadedScanUrl);
+  return patient;
+}

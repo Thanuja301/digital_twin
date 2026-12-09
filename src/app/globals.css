@@ -3,25 +3,191 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --hud-bg: #030712;
+  --hud-panel: rgba(6, 19, 38, 0.85);
+  --hud-cyan: #00e5ff;
+  --hud-blue: #0072ff;
+  --hud-amber: #ff9100;
+  --hud-et: #ff2a6d;
+  --hud-tc: #ff7b00;
+  --hud-ed: #ffd60a;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  box-sizing: border-box;
 }
 
+html,
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #030712;
+  color: #e2e8f0;
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
+.font-mono-hud {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Deep Space Cybernetic Grid & Scanlines */
+.hud-grid-bg {
+  background-color: #030712;
+  background-image:
+    radial-gradient(circle at 50% 42%, rgba(0, 114, 255, 0.14) 0%, rgba(3, 7, 18, 0.92) 64%),
+    linear-gradient(rgba(0, 229, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 229, 255, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 34px 34px, 34px 34px;
+}
+
+.hud-scanlines {
+  background: repeating-linear-gradient(to bottom,
+      rgba(0, 229, 255, 0.018) 0px,
+      rgba(0, 229, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 3px);
+  pointer-events: none;
+}
+
+/* Holographic Panel Surfaces */
+.hud-panel {
+  background: linear-gradient(165deg, rgba(6, 19, 38, 0.9) 0%, rgba(3, 10, 24, 0.86) 100%);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  box-shadow:
+    0 0 15px rgba(0, 229, 255, 0.18),
+    inset 0 0 22px rgba(0, 114, 255, 0.08);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.hud-panel-chamfer {
+  clip-path: polygon(12px 0%,
+      calc(100% - 12px) 0%,
+      100% 12px,
+      100% calc(100% - 12px),
+      calc(100% - 12px) 100%,
+      12px 100%,
+      0% calc(100% - 12px),
+      0% 12px);
+}
+
+.hud-header-bevel {
+  clip-path: polygon(0 0,
+      100% 0,
+      calc(100% - 28px) 100%,
+      28px 100%);
+}
+
+.hud-glow-text {
+  text-shadow: 0 0 12px rgba(0, 229, 255, 0.55);
+}
+
+.hud-amber-glow {
+  text-shadow: 0 0 10px rgba(255, 145, 0, 0.5);
+}
+
+.hud-red-glow {
+  text-shadow: 0 0 12px rgba(255, 42, 109, 0.7);
+}
+
+@keyframes radar-spin {
+  from {
+    transform: rotate(0deg);
   }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes radar-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes pulse-scan {
+
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes emergency-flash {
+
+  0%,
+  100% {
+    box-shadow: 0 0 14px rgba(255, 42, 109, 0.45), inset 0 0 14px rgba(255, 42, 109, 0.25);
+    border-color: rgba(255, 42, 109, 0.95);
+  }
+
+  50% {
+    box-shadow: 0 0 28px rgba(255, 42, 109, 0.85), inset 0 0 24px rgba(255, 42, 109, 0.45);
+    border-color: rgba(255, 214, 10, 0.95);
+  }
+}
+
+.animate-radar-slow {
+  animation: radar-spin 18s linear infinite;
+}
+
+.animate-radar-reverse {
+  animation: radar-spin-reverse 12s linear infinite;
+}
+
+.animate-pulse-scan {
+  animation: pulse-scan 2.4s ease-in-out infinite;
+}
+
+.animate-emergency-flash {
+  animation: emergency-flash 1.2s ease-in-out infinite;
+}
+
+/* Custom Cybernetic Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(3, 7, 18, 0.8);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 229, 255, 0.32);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 229, 255, 0.65);
+}
+
+/* Range Input HUD Accent */
+input[type='range'].hud-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.6), rgba(0, 114, 255, 0.35));
+  border-radius: 999px;
+  outline: none;
+}
+
+input[type='range'].hud-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #00e5ff;
+  border: 2px solid #030712;
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.9);
+  cursor: pointer;
 }
