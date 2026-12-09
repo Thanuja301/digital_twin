@@ -23,11 +23,13 @@ export async function POST(req: Request) {
       mrn,
       title,
       templateType,
-      author,
       ranoCategory,
       technicalFindings,
       plainLanguageSummary,
     } = parsed.data;
+
+    // Enforce authenticated doctor identity — prevent cross-doctor impersonation
+    const verifiedAuthor = session!.displayName;
 
     const nlp = await analyzeClinicalDocumentWithBert(
       technicalFindings,
@@ -39,7 +41,7 @@ export async function POST(req: Request) {
       {
         title,
         templateType,
-        author,
+        author: verifiedAuthor,
         ranoCategory,
         technicalFindings,
         plainLanguageSummary:

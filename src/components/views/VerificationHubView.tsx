@@ -388,10 +388,9 @@ export function VerificationHubView() {
                     <span className="rounded bg-black/40 px-2 py-0.5 text-[9.5px] font-bold text-[#00E5FF]">
                       {mriResult.prediction.tumorDetected
                         ? `${mriResult.prediction.tumorProbabilityPct}% TUMOR CONF`
-                        : `${
-                            mriResult.prediction.normalConfidencePct ??
-                            (100 - mriResult.prediction.tumorProbabilityPct).toFixed(2)
-                          }% HEALTHY CONF`}
+                        : `${mriResult.prediction.normalConfidencePct ??
+                        (100 - mriResult.prediction.tumorProbabilityPct).toFixed(2)
+                        }% HEALTHY CONF`}
                     </span>
                   </div>
                   <p className="mt-1.5 text-[11px] font-bold text-white">

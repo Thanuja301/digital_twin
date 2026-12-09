@@ -19,13 +19,16 @@ export async function POST(req: Request) {
       );
     }
 
-    const { mrn, clinician, downloadBinary, uploadToStorage } = parsed.data;
+    const { mrn, downloadBinary, uploadToStorage } = parsed.data;
     const forbidden = assertCanAccessPatient(session, mrn);
     if (forbidden) return forbidden;
 
+    const actingClinician =
+      session.role === 'clinician' ? session.displayName : 'Attending Neuro-Oncologist';
+
     const { bytes, storagePath } = await generateServerClinicalPdf({
       mrn,
-      clinician,
+      clinician: actingClinician,
       uploadToStorage,
     });
 

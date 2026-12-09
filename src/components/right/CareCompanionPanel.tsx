@@ -193,15 +193,15 @@ export function CareCompanionPanel({
                   className={cn(
                     'rounded-sm border px-1 py-0.5 font-mono-hud text-[8.5px]',
                     ent.label === 'ANATOMY' &&
-                      'border-cyan-400/50 bg-cyan-500/10 text-cyan-200',
+                    'border-cyan-400/50 bg-cyan-500/10 text-cyan-200',
                     ent.label === 'METRIC' &&
-                      'border-amber-400/50 bg-amber-500/10 text-amber-200',
+                    'border-amber-400/50 bg-amber-500/10 text-amber-200',
                     ent.label === 'BIOMARKER' &&
-                      'border-emerald-400/50 bg-emerald-500/10 text-emerald-200',
+                    'border-emerald-400/50 bg-emerald-500/10 text-emerald-200',
                     ent.label === 'FINDING' &&
-                      'border-rose-400/50 bg-rose-500/10 text-rose-200',
+                    'border-rose-400/50 bg-rose-500/10 text-rose-200',
                     ent.label === 'TREATMENT' &&
-                      'border-blue-400/50 bg-blue-500/10 text-blue-200'
+                    'border-blue-400/50 bg-blue-500/10 text-blue-200'
                   )}
                 >
                   {ent.text}
@@ -498,10 +498,10 @@ export function CareCompanionPanel({
                               med.status === st && st === 'Taken'
                                 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
                                 : med.status === st && st === 'Due'
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                                : med.status === st && st === 'Missed'
-                                ? 'border-rose-400 bg-rose-500/20 text-rose-300'
-                                : 'border-cyan-500/20 bg-[#040e20] text-slate-400'
+                                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                                  : med.status === st && st === 'Missed'
+                                    ? 'border-rose-400 bg-rose-500/20 text-rose-300'
+                                    : 'border-cyan-500/20 bg-[#040e20] text-slate-400'
                             )}
                           >
                             {st}
@@ -542,8 +542,8 @@ export function CareCompanionPanel({
                           ? sev === 'Severe'
                             ? 'border-[#FF2A6D] bg-[#FF2A6D]/20 text-[#FF2A6D]'
                             : sev === 'Moderate'
-                            ? 'border-[#FF9100] bg-[#FF9100]/20 text-[#FF9100]'
-                            : 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                              ? 'border-[#FF9100] bg-[#FF9100]/20 text-[#FF9100]'
+                              : 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
                           : 'border-cyan-500/20 text-slate-400'
                       )}
                     >

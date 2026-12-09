@@ -93,7 +93,6 @@ export function HudHeader({ session, onLogout }: HudHeaderProps) {
   const {
     userRole,
     activeClinicianId,
-    setActiveClinicianId,
     activeView,
     setActiveView,
     activePatientId,
@@ -108,14 +107,17 @@ export function HudHeader({ session, onLogout }: HudHeaderProps) {
   const clinician =
     CLINICIANS.find((c) => c.id === activeClinicianId) || CLINICIANS[0];
 
+  const handleDownloadPdf = async () => {
+    await downloadClinicalPdfReport(
+      patient,
+      session?.role === 'clinician' ? session.displayName : clinician.name
+    );
+  };
+
   const subtitle =
     userRole === 'patient' || activeView === 'patient_portal'
       ? 'MULTIMODAL BRAIN DIGITAL TWIN - PATIENT PORTAL'
       : 'MULTIMODAL BRAIN DIGITAL TWIN - CLINICAL WORKSTATION';
-
-  const handleDownloadPdf = async () => {
-    await downloadClinicalPdfReport(patient, clinician.name);
-  };
 
   return (
     <header className="relative z-30 border-b border-cyan-400/25 bg-[#030712]/95 backdrop-blur-md">
@@ -178,27 +180,10 @@ export function HudHeader({ session, onLogout }: HudHeaderProps) {
           )}
 
           {session?.role === 'clinician' && (
-            <div className="flex items-center gap-1.5 rounded border border-[#0072FF]/45 bg-[#061326]/90 px-2 py-1">
-              <span className="font-mono-hud text-[10px] text-cyan-400">
-                STAFF LOGIN:
-              </span>
-              <select
-                aria-label="Clinician Specialist Login"
-                value={activeClinicianId}
-                onChange={(e) => setActiveClinicianId(e.target.value)}
-                className="bg-transparent font-mono-hud text-[10.5px] font-semibold text-white outline-none"
-              >
-                {CLINICIANS.map((doc) => (
-                  <option
-                    key={doc.id}
-                    value={doc.id}
-                    className="bg-[#061326] text-slate-100"
-                  >
-                    {doc.name} ({doc.title})
-                  </option>
-                ))}
-              </select>
-              <span className="hidden xl:inline rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono-hud text-[9px] text-cyan-300">
+            <div className="flex items-center gap-1.5 rounded border border-[#0072FF]/45 bg-[#061326]/90 px-2.5 py-1 font-mono-hud text-[10px]">
+              <span className="text-cyan-400">ATTENDING LOCKED:</span>
+              <span className="font-bold text-white">{session.displayName}</span>
+              <span className="hidden xl:inline rounded bg-cyan-500/15 px-1.5 py-0.5 text-[9px] text-cyan-300">
                 {clinician.clearance}
               </span>
             </div>

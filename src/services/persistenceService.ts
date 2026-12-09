@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { INITIAL_PATIENTS } from '@/data/cohortData';
 import {
@@ -16,8 +17,15 @@ import {
   isSupabaseConfigured,
 } from '@/lib/supabase/server';
 
-const DB_DIR = path.join(process.cwd(), 'database');
-const LOCAL_DB_PATH = path.join(DB_DIR, 'local_twin_db.json');
+const REPO_DB_DIR = path.join(process.cwd(), 'database');
+const TMP_DB_PATH = path.join(os.tmpdir(), 'hc_local_twin_db.json');
+
+function getReadableLocalDbPath(): string {
+  const repoPath = path.join(REPO_DB_DIR, 'local_twin_db.json');
+  if (fs.existsSync(TMP_DB_PATH)) return TMP_DB_PATH;
+  if (fs.existsSync(repoPath)) return repoPath;
+  return TMP_DB_PATH;
+}
 
 interface LocalTwinDbShape {
   patients: Record<PatientCohortId, PatientProfile>;
@@ -25,15 +33,26 @@ interface LocalTwinDbShape {
   updatedAt: string;
 }
 
+const globalForTwinDb = globalThis as unknown as {
+  __twinDiskCache?: LocalTwinDbShape;
+};
+
 function toSchemaMrn(mrn: PatientCohortId): string {
   return mrn.split('-')[0]; // '0042-LT' -> '0042'
 }
 
 function readLocalDb(): LocalTwinDbShape {
+  if (globalForTwinDb.__twinDiskCache?.patients) {
+    return globalForTwinDb.__twinDiskCache;
+  }
   try {
-    if (fs.existsSync(LOCAL_DB_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, 'utf8'));
-      if (parsed?.patients) return parsed as LocalTwinDbShape;
+    const dbPath = getReadableLocalDbPath();
+    if (fs.existsSync(dbPath)) {
+      const parsed = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+      if (parsed?.patients) {
+        globalForTwinDb.__twinDiskCache = parsed as LocalTwinDbShape;
+        return globalForTwinDb.__twinDiskCache;
+      }
     }
   } catch {
     // Re-seed if malformed
@@ -48,12 +67,20 @@ function readLocalDb(): LocalTwinDbShape {
 }
 
 function writeLocalDb(db: LocalTwinDbShape) {
-  try {
-    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
-    db.updatedAt = new Date().toISOString();
-    fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), 'utf8');
-  } catch {
-    // Read-only filesystem safeguard
+  db.updatedAt = new Date().toISOString();
+  globalForTwinDb.__twinDiskCache = db;
+  // Write to os.tmpdir() (/tmp on Vercel) first, and repo database/ when writable locally
+  for (const targetPath of [
+    TMP_DB_PATH,
+    ...(process.env.VERCEL ? [] : [path.join(REPO_DB_DIR, 'local_twin_db.json')]),
+  ]) {
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(targetPath, JSON.stringify(db, null, 2), 'utf8');
+    } catch {
+      // Read-only filesystem safeguard (Vercel /var/task)
+    }
   }
 }
 

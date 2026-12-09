@@ -237,6 +237,13 @@ def main():
     np_weights["threshold"] = np.array([best_thresh], dtype=np.float32)
     np.savez(DB_DIR / "trained_mri_weights.npz", **np_weights)
 
+    ts_weights = {
+        k: {"shape": list(arr.shape), "data": [round(float(x), 5) for x in arr.reshape(-1)]}
+        for k, arr in np_weights.items()
+    }
+    with open(DB_DIR / "trained_ts_weights.json", "w", encoding="utf-8") as f:
+        json.dump(ts_weights, f, separators=(",", ":"))
+
     nifti_metadata = inspect_nifti_volumes()
 
     summary = {
